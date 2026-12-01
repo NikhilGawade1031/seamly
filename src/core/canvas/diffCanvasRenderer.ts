@@ -329,9 +329,9 @@ export function renderComparisonScene(params: RenderSceneParams): void {
       drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, 1, rightRect, crispPixelGrid);
     }
   } else if (mode === 'side-by-side') {
-    const splitX = Math.round(viewportWidth * splitRatio);
-    const leftOffsetX = -viewportWidth * (1 - splitRatio) * 0.5;
-    const rightOffsetX = viewportWidth * splitRatio * 0.5;
+    const splitX = Math.round(viewportWidth * 0.5);
+    const leftOffsetX = -viewportWidth * 0.25;
+    const rightOffsetX = viewportWidth * 0.25;
     const halfTransformLeft: ViewportTransform = {
       zoom: transform.zoom,
       panX: transform.panX + leftOffsetX,

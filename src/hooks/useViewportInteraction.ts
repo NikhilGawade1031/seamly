@@ -72,10 +72,10 @@ export function useViewportInteraction({
 
       let effectiveTransform = leftTransform;
       if (mode === 'side-by-side') {
-        const splitX = rect.width * splitRatio;
+        const splitX = rect.width * 0.5;
         const isRightPane = localX >= splitX;
         const base = isRightPane ? rightTransform : leftTransform;
-        const paneOffsetX = isRightPane ? rect.width * splitRatio * 0.5 : -rect.width * (1 - splitRatio) * 0.5;
+        const paneOffsetX = isRightPane ? rect.width * 0.25 : -rect.width * 0.25;
         effectiveTransform = {
           zoom: base.zoom,
           panX: base.panX + paneOffsetX,
@@ -182,9 +182,9 @@ export function useViewportInteraction({
       const anchorY = e.clientY - rect.top;
 
       if (mode === 'side-by-side') {
-        const splitX = rect.width * splitRatio;
+        const splitX = rect.width * 0.5;
         const isRightPane = anchorX >= splitX;
-        anchorX -= isRightPane ? rect.width * splitRatio * 0.5 : -rect.width * (1 - splitRatio) * 0.5;
+        anchorX -= isRightPane ? rect.width * 0.25 : -rect.width * 0.25;
       }
 
       const sensitivity = e.ctrlKey ? 0.01 : 0.0018;
@@ -284,10 +284,15 @@ export function useViewportInteraction({
       const container = containerRef.current;
       if (!container) return;
       const rect = container.getBoundingClientRect();
-      const next = computeFitTransform(imageWidth, imageHeight, {
-        width: Math.max(200, rect.width - rightInsetPx),
-        height: rect.height,
-      });
+      const next = computeFitTransform(
+        imageWidth,
+        imageHeight,
+        {
+          width: Math.max(200, rect.width - rightInsetPx),
+          height: rect.height,
+        },
+        0,
+      );
       onLeftTransformChange(next);
       onRightTransformChange(next);
     },

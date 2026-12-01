@@ -231,7 +231,7 @@ export function App() {
       targetMode: ComparisonMode,
     ): ViewportTransform => {
       const availW = targetMode === 'side-by-side' ? Math.max(160, viewportWidth * 0.5) : viewportWidth;
-      const base = computeFitTransform(width, height, { width: availW, height: viewportHeight }, 32);
+      const base = computeFitTransform(width, height, { width: availW, height: viewportHeight }, 0);
       if (targetMode === 'side-by-side') {
         return {
           zoom: base.zoom,
@@ -620,9 +620,9 @@ export function App() {
       if (isNearFit) {
         let anchorX = e.clientX - rect.left;
         if (mode === 'side-by-side') {
-          const splitX = rect.width * splitRatio;
+          const splitX = rect.width * 0.5;
           const isRightPane = anchorX >= splitX;
-          anchorX -= isRightPane ? rect.width * splitRatio * 0.5 : -rect.width * (1 - splitRatio) * 0.5;
+          anchorX -= isRightPane ? rect.width * 0.25 : -rect.width * 0.25;
         }
         const anchorY = e.clientY - rect.top;
         animateTransformsTo(zoomAtPoint(leftTransform, Math.max(2, fit.zoom * 2.5), anchorX, anchorY));

@@ -144,9 +144,8 @@ export function SplitViewport({
   const dividerPercent = `${splitRatio * 100}%`;
   const rightPercent = `${(1 - splitRatio) * 100}%`;
   const isWhiteDivider = dividerTheme === 'white';
-  const showDualHalves = isSplitMode || isSideBySideMode;
-  const leftWidth = showDualHalves ? dividerPercent : '50%';
-  const rightWidth = showDualHalves ? rightPercent : '50%';
+  const leftWidth = isSplitMode ? dividerPercent : '50%';
+  const rightWidth = isSplitMode ? rightPercent : '50%';
 
   return (
     <div
@@ -200,7 +199,7 @@ export function SplitViewport({
           'pointer-events-none absolute inset-y-0 left-0 z-10 overflow-hidden transition-colors duration-150',
           dragHoverSlot === 'left' && 'bg-surface/40',
         )}
-        style={{ width: showDualHalves ? leftWidth : '50%' }}
+        style={{ width: leftWidth }}
       >
         <button
           type="button"
@@ -233,7 +232,7 @@ export function SplitViewport({
           'pointer-events-none absolute inset-y-0 right-0 z-10 overflow-hidden transition-colors duration-150',
           dragHoverSlot === 'right' && 'bg-surface/40',
         )}
-        style={{ width: showDualHalves ? rightWidth : '50%' }}
+        style={{ width: rightWidth }}
       >
         <button
           type="button"
@@ -263,8 +262,19 @@ export function SplitViewport({
         )}
       </div>
 
-      {/* Subtle thin divider line + smooth draggable slider handle in Side and Slide modes */}
-      {showDualHalves && (
+      {/* Fixed 1px center divider in Side mode (no slider handle) */}
+      {isSideBySideMode && (
+        <div
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none absolute inset-y-0 left-1/2 z-20 w-px -translate-x-1/2',
+            isWhiteDivider ? 'bg-divider-white' : 'bg-divider-black',
+          )}
+        />
+      )}
+
+      {/* Subtle thin divider line + smooth draggable slider handle in Slide mode */}
+      {isSplitMode && (
         <div
           role="slider"
           tabIndex={0}
