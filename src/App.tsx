@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ShortcutsDialog } from '@/components/dialogs/ShortcutsDialog';
 import { TopBar } from '@/components/layout/TopBar';
 import { RightSidebar } from '@/components/sidebar/RightSidebar';
 import { SplitViewport } from '@/components/viewport/SplitViewport';
@@ -7,15 +8,23 @@ import { disposeImageAsset, loadImageAssetFromFile } from '@/core/canvas/imageLo
 import type {
   ComparisonMode,
   DividerTheme,
+  ImageCoordinate,
   ImageSlotId,
   LoadedImageAsset,
   SidebarTabId,
   ViewportTransform,
 } from '@/core/types';
-import { computeFitTransform, DEFAULT_SPLIT_RATIO } from '@/core/viewport/viewportMath';
+import {
+  clampSplitRatio,
+  computeFitTransform,
+  DEFAULT_SPLIT_RATIO,
+} from '@/core/viewport/viewportMath';
+import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
+import { useViewportInteraction } from '@/hooks/useViewportInteraction';
 import { createLogger } from '@/lib/logger';
 
 const logger = createLogger('App');
+const MODE_CYCLE: readonly ComparisonMode[] = ['split', 'diff', 'overlay', 'side-by-side'];
 
 export function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -34,6 +43,12 @@ export function App() {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showPoseOverlay, setShowPoseOverlay] = useState(true);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+
+  const [cursorCoord, setCursorCoord] = useState<ImageCoordinate | null>(null);
+  const [isPixelLocked, setIsPixelLocked] = useState(false);
+
+  const primaryImage = leftImage ?? rightImage;
 
   const fitToViewport = useCallback(
     (imgA: LoadedImageAsset | null, imgB: LoadedImageAsset | null) => {
@@ -41,10 +56,27 @@ export function App() {
       const container = viewportContainerRef.current;
       if (!target || !container) return;
       const rect = container.getBoundingClientRect();
-      setTransform(computeFitTransform(target.width, target.height, { width: rect.width, height: rect.height }));
+      setTransform(
+        computeFitTransform(target.width, target.height, { width: rect.width, height: rect.height }),
+      );
     },
     [],
   );
+
+  const viewportInteraction = useViewportInteraction({
+    containerRef: viewportContainerRef,
+    transform,
+    mode,
+    isPixelLocked,
+    onTransformChange: setTransform,
+    onCursorImageCoordChange: setCursorCoord,
+    onTogglePixelLock: (coord) => {
+      if (coord) {
+        setCursorCoord(coord);
+        setIsPixelLocked((v) => !v);
+      }
+    },
+  });
 
   const handleUploadFile = useCallback(
     async (file: File, slot: ImageSlotId) => {
@@ -92,7 +124,40 @@ export function App() {
       return null;
     });
     setTransform({ zoom: 1, panX: 0, panY: 0 });
+    setCursorCoord(null);
+    setIsPixelLocked(false);
   }, []);
+
+  const shortcutHandlers = useMemo(
+    () => ({
+      onToggleDividerTheme: () => setDividerTheme((t) => (t === 'white' ? 'black' : 'white')),
+      onSetMode: (nextMode: ComparisonMode) => setMode(nextMode),
+      onCycleMode: () =>
+        setMode((curr) => MODE_CYCLE[(MODE_CYCLE.indexOf(curr) + 1) % MODE_CYCLE.length]),
+      onTogglePoseOverlay: () => setShowPoseOverlay((v) => !v),
+      onToggleSidebar: () => setIsSidebarCollapsed((v) => !v),
+      onTogglePixelLock: () => setIsPixelLocked((v) => !v),
+      onCenterSplit: () => setSplitRatio(DEFAULT_SPLIT_RATIO),
+      onNudgeSplit: (delta: number) => setSplitRatio((r) => clampSplitRatio(r + delta)),
+      onZoomIn: () => viewportInteraction.zoomByFactor(1.25),
+      onZoomOut: () => viewportInteraction.zoomByFactor(0.8),
+      onZoomActual: () => {
+        if (primaryImage) {
+          viewportInteraction.zoomToActual(primaryImage.width, primaryImage.height);
+        }
+      },
+      onZoomFit: () => {
+        if (primaryImage) {
+          viewportInteraction.zoomToFit(primaryImage.width, primaryImage.height);
+        }
+      },
+      onCycleBodyPart: () => {},
+      onToggleShortcutsDialog: () => setIsShortcutsOpen((v) => !v),
+    }),
+    [primaryImage, viewportInteraction],
+  );
+
+  useKeyboardShortcuts(shortcutHandlers);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -151,14 +216,18 @@ export function App() {
         isSidebarCollapsed={isSidebarCollapsed}
         onModeChange={setMode}
         onToggleDividerTheme={() => setDividerTheme((t) => (t === 'white' ? 'black' : 'white'))}
-        onZoomIn={() => setTransform((t) => ({ ...t, zoom: t.zoom * 1.25 }))}
-        onZoomOut={() => setTransform((t) => ({ ...t, zoom: t.zoom / 1.25 }))}
-        onZoomActual={() => setTransform((t) => ({ ...t, zoom: 1 }))}
+        onZoomIn={() => viewportInteraction.zoomByFactor(1.25)}
+        onZoomOut={() => viewportInteraction.zoomByFactor(0.8)}
+        onZoomActual={() => {
+          if (primaryImage) {
+            viewportInteraction.zoomToActual(primaryImage.width, primaryImage.height);
+          }
+        }}
         onZoomFit={() => fitToViewport(leftImage, rightImage)}
         onTogglePoseOverlay={() => setShowPoseOverlay((v) => !v)}
         onSwapImages={handleSwapImages}
         onClearImages={handleClearImages}
-        onOpenShortcuts={() => {}}
+        onOpenShortcuts={() => setIsShortcutsOpen(true)}
         onExpandSidebar={() => setIsSidebarCollapsed(false)}
       />
 
@@ -188,14 +257,14 @@ export function App() {
           dividerTheme={dividerTheme}
           isSplitMode={mode === 'split'}
           isSideBySideMode={mode === 'side-by-side'}
-          isPanning={false}
+          isPanning={viewportInteraction.isPanning}
           onSplitRatioChange={setSplitRatio}
           onUploadFile={handleUploadFile}
-          onPointerDownViewport={() => {}}
-          onPointerMoveViewport={() => {}}
-          onPointerUpViewport={() => {}}
-          onPointerLeaveViewport={() => {}}
-          onWheelViewport={() => {}}
+          onPointerDownViewport={viewportInteraction.handlePointerDown}
+          onPointerMoveViewport={viewportInteraction.handlePointerMove}
+          onPointerUpViewport={viewportInteraction.handlePointerUp}
+          onPointerLeaveViewport={viewportInteraction.handlePointerLeave}
+          onWheelViewport={viewportInteraction.handleWheel}
         />
 
         <RightSidebar
@@ -206,11 +275,20 @@ export function App() {
           onToggleCollapse={() => setIsSidebarCollapsed((v) => !v)}
           onSearchQueryChange={setSearchQuery}
         >
-          <div className="rounded-xl border border-border-subtle bg-surface p-4 text-xs text-text-secondary">
-            Inspector controls for <span className="font-medium text-text-primary">{activeTab}</span>.
+          <div className="space-y-3 rounded-xl border border-border-subtle bg-surface p-4 text-xs text-text-secondary">
+            <p>
+              Inspector controls for <span className="font-medium text-text-primary">{activeTab}</span>.
+            </p>
+            {cursorCoord && (
+              <p className="tabular-nums text-text-muted">
+                Cursor: ({cursorCoord.x}, {cursorCoord.y}) {isPixelLocked ? '• Locked' : ''}
+              </p>
+            )}
           </div>
         </RightSidebar>
       </div>
+
+      <ShortcutsDialog open={isShortcutsOpen} onOpenChange={setIsShortcutsOpen} />
     </div>
   );
 }
