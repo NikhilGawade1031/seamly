@@ -10,20 +10,32 @@ export type SidebarTabId = 'body-parts' | 'sample-range' | 'pro-mode';
 
 export type SampleSizePreset = 'XS' | 'S' | 'M' | 'L' | 'XL';
 
-export type BodyPartCategoryId = 'head_upper' | 'arms_hands' | 'legs_feet';
+export type BodyPartCategoryId = 'head_face' | 'torso_hips' | 'arms_hands' | 'legs_feet';
 
 export type BodyPartId =
   | 'full_body'
   | 'head'
   | 'eyes'
+  | 'nose'
   | 'mouth'
+  | 'left_ear'
+  | 'right_ear'
+  | 'neck'
+  | 'shoulders'
   | 'torso'
+  | 'hips'
   | 'left_arm'
   | 'right_arm'
+  | 'left_elbow'
+  | 'right_elbow'
+  | 'left_wrist'
+  | 'right_wrist'
   | 'left_hand'
   | 'right_hand'
   | 'left_leg'
   | 'right_leg'
+  | 'left_knee'
+  | 'right_knee'
   | 'left_foot'
   | 'right_foot';
 

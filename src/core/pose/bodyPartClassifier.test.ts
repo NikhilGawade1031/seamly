@@ -60,7 +60,7 @@ describe('bodyPartClassifier', () => {
     expect(angle180).toBeCloseTo(180, 3);
   });
 
-  it('classifies landmarks into categorized regions including hands, eyes, mouth, and feet', () => {
+  it('classifies landmarks into categorized regions including hips, neck, ears, hands, and joints', () => {
     const landmarks = makeLandmarks();
     const result = classifyPoseLandmarks('left', landmarks, 12);
 
@@ -68,8 +68,16 @@ describe('bodyPartClassifier', () => {
     expect(result.regions.right_arm?.primaryAngleDeg).toBeCloseTo(180, 2);
     expect(result.regions.left_hand?.category).toBe('arms_hands');
     expect(result.regions.right_hand?.category).toBe('arms_hands');
-    expect(result.regions.eyes?.category).toBe('head_upper');
-    expect(result.regions.mouth?.category).toBe('head_upper');
+    expect(result.regions.left_elbow?.category).toBe('arms_hands');
+    expect(result.regions.left_wrist?.category).toBe('arms_hands');
+    expect(result.regions.eyes?.category).toBe('head_face');
+    expect(result.regions.nose?.category).toBe('head_face');
+    expect(result.regions.mouth?.category).toBe('head_face');
+    expect(result.regions.left_ear?.category).toBe('head_face');
+    expect(result.regions.hips?.category).toBe('torso_hips');
+    expect(result.regions.neck?.category).toBe('torso_hips');
+    expect(result.regions.shoulders?.category).toBe('torso_hips');
+    expect(result.regions.left_knee?.category).toBe('legs_feet');
     expect(result.regions.left_foot?.category).toBe('legs_feet');
     expect(result.regions.torso?.confidence).toBeGreaterThan(0.9);
   });
