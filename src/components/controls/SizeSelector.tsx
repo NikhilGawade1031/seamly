@@ -11,8 +11,7 @@ export interface SizeSelectorProps {
 const DEFAULT_OPTIONS: readonly SampleSizePreset[] = ['XS', 'S', 'M', 'L', 'XL'];
 
 /**
- * Discrete segmented size selector matching the reference sidebar card:
- * displays subtle circular dots for inactive steps and a crisp bright pill for the active preset.
+ * Borderless discrete segmented size selector matching the reference sidebar card.
  */
 export function SizeSelector({
   label = 'Size',
@@ -21,7 +20,7 @@ export function SizeSelector({
   onChange,
 }: SizeSelectorProps) {
   return (
-    <div className="flex items-center justify-between rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5">
+    <div className="flex items-center justify-between rounded-xl bg-surface-elevated px-3.5 py-2.5">
       <span className="text-sm font-normal text-text-secondary">{label}</span>
       <div role="radiogroup" aria-label={label} className="flex items-center gap-2">
         {options.map((option) => {
@@ -35,7 +34,7 @@ export function SizeSelector({
               aria-label={`Size ${option}`}
               onClick={() => onChange(option)}
               className={cn(
-                'flex h-7 items-center justify-center rounded-lg transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                'flex h-7 items-center justify-center rounded-lg transition-colors duration-150 focus-visible:outline-none',
                 isActive
                   ? 'min-w-10 bg-control-thumb px-2.5 text-xs font-semibold text-accent-foreground'
                   : 'w-6 text-text-muted hover:bg-surface-hover hover:text-text-primary',

@@ -13,9 +13,7 @@ export interface CapsuleSliderProps {
 }
 
 /**
- * Precision capsule slider matching the reference sidebar control row:
- * label on the left, tabular numeric badge with unit in the center,
- * and a wide rounded capsule track with a pill thumb on the right.
+ * Borderless precision capsule slider matching the reference control row.
  */
 export function CapsuleSlider({
   label,
@@ -81,10 +79,10 @@ export function CapsuleSlider({
   };
 
   return (
-    <div className="grid grid-cols-[72px_74px_1fr] items-center gap-2.5 py-1">
+    <div className="grid grid-cols-[68px_72px_1fr] items-center gap-2.5 py-1">
       <span className="truncate text-sm font-normal text-text-secondary">{label}</span>
 
-      <label className="flex h-8 items-center justify-between rounded-lg bg-control-badge px-2.5 text-sm ring-1 ring-border-subtle focus-within:ring-border-strong">
+      <label className="flex h-8 items-center justify-between rounded-lg bg-control-badge px-2.5 text-sm">
         <input
           type="number"
           min={min}
@@ -93,7 +91,7 @@ export function CapsuleSlider({
           value={value}
           onChange={handleInputChange}
           aria-label={ariaLabel ?? `${label} value`}
-          className="w-10 bg-transparent text-left font-medium tabular-nums text-text-primary outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+          className="w-9 bg-transparent text-left font-medium tabular-nums text-text-primary outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
         />
         <span className="select-none text-xs text-text-muted">{unit}</span>
       </label>
@@ -111,7 +109,7 @@ export function CapsuleSlider({
         onKeyDown={handleKeyDown}
         className={cn(
           'relative h-6 w-full cursor-ew-resize touch-none select-none overflow-hidden rounded-lg bg-control-track',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+          'focus-visible:outline-none',
         )}
       >
         <div
@@ -119,7 +117,7 @@ export function CapsuleSlider({
           style={{ width: `${ratio * 100}%` }}
         />
         <div
-          className="pointer-events-none absolute inset-y-0.5 w-2.5 -translate-x-1/2 rounded-sm bg-control-thumb shadow-sm"
+          className="pointer-events-none absolute inset-y-0.5 w-2.5 -translate-x-1/2 rounded-sm bg-control-thumb"
           style={{ left: `${Math.min(96, Math.max(4, ratio * 100))}%` }}
         />
       </div>

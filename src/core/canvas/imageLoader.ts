@@ -1,4 +1,4 @@
-import type { ImageSlotId, LoadedImageAsset } from '../types';
+import type { BoundingBoxNormalized, ImageSlotId, LoadedImageAsset } from '../types';
 import { createLogger } from '@/lib/logger';
 
 const logger = createLogger('ImageLoader');
@@ -66,6 +66,35 @@ export async function loadImageAssetFromFile(
     URL.revokeObjectURL(objectUrl);
     throw error;
   }
+}
+
+/**
+ * Crops a normalized bounding box from an image asset into a thumbnail data URL.
+ */
+export function extractRegionPreviewDataUrl(
+  asset: LoadedImageAsset,
+  bounds: BoundingBoxNormalized,
+  maxThumbSize = 180,
+): string {
+  const sx = Math.max(0, Math.floor(bounds.minX * asset.width));
+  const sy = Math.max(0, Math.floor(bounds.minY * asset.height));
+  const sw = Math.max(1, Math.min(asset.width - sx, Math.ceil(bounds.width * asset.width)));
+  const sh = Math.max(1, Math.min(asset.height - sy, Math.ceil(bounds.height * asset.height)));
+
+  const scale = Math.min(1, maxThumbSize / Math.max(sw, sh));
+  const dw = Math.max(1, Math.round(sw * scale));
+  const dh = Math.max(1, Math.round(sh * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = dw;
+  canvas.height = dh;
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return '';
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(asset.bitmap, sx, sy, sw, sh, 0, 0, dw, dh);
+  return canvas.toDataURL('image/png');
 }
 
 /**

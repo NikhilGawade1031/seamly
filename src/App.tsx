@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ShortcutsDialog } from '@/components/dialogs/ShortcutsDialog';
-import { TopBar } from '@/components/layout/TopBar';
 import { BodyPartsPanel } from '@/components/sidebar/BodyPartsPanel';
 import { ProModePanel } from '@/components/sidebar/ProModePanel';
 import { RightSidebar } from '@/components/sidebar/RightSidebar';
 import { SampleRangePanel } from '@/components/sidebar/SampleRangePanel';
-import { PixelInspectorHud } from '@/components/viewport/PixelInspectorHud';
 import { SplitViewport } from '@/components/viewport/SplitViewport';
 import { renderComparisonScene, resolveCanvasPalette } from '@/core/canvas/diffCanvasRenderer';
-import { disposeImageAsset, loadImageAssetFromFile } from '@/core/canvas/imageLoader';
+import {
+  disposeImageAsset,
+  extractRegionPreviewDataUrl,
+  loadImageAssetFromFile,
+} from '@/core/canvas/imageLoader';
 import {
   computePixelDiff,
   diffBufferToCanvas,
@@ -69,7 +71,6 @@ export function App() {
 
   const [leftImage, setLeftImage] = useState<LoadedImageAsset | null>(null);
   const [rightImage, setRightImage] = useState<LoadedImageAsset | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
 
   const [mode, setMode] = useState<ComparisonMode>('split');
   const [dividerTheme, setDividerTheme] = useState<DividerTheme>('white');
@@ -172,7 +173,7 @@ export function App() {
   const handleUploadFile = useCallback(
     async (file: File, slot: ImageSlotId) => {
       try {
-        setUploadError(null);
+        setPoseError(null);
         const asset = await loadImageAssetFromFile(file, slot);
         const paddingNorm = sizePresetToNormalizedPadding(sampleRange.size);
 
@@ -199,7 +200,7 @@ export function App() {
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Failed to load image.';
         logger.warn('Image upload failed', { slot, message });
-        setUploadError(message);
+        setPoseError(message);
       }
     },
     [fitToViewport, leftImage, rightImage, runPoseDetectionForAssets, sampleRange.size],
@@ -285,6 +286,18 @@ export function App() {
     [leftImage, poseLeft, poseRight, rightImage, sampleRange.percent],
   );
 
+  // Cropped body-part preview thumbnails generated from Image B (After image)
+  const bodyPartPreviewUrls = useMemo(() => {
+    if (!rightImage) return {};
+    const urls: Partial<Record<BodyPartId, string>> = {};
+    for (const item of bodyPartComparisons) {
+      const region = item.rightRegion ?? item.leftRegion;
+      if (!region) continue;
+      urls[item.id] = extractRegionPreviewDataUrl(rightImage, region.boundingBox);
+    }
+    return urls;
+  }, [bodyPartComparisons, rightImage]);
+
   const handleSelectBodyPart = useCallback(
     (partId: BodyPartId | null) => {
       setActiveBodyPart(partId);
@@ -303,7 +316,7 @@ export function App() {
       }
 
       const comparison = bodyPartComparisons.find((c) => c.id === partId);
-      const targetRegion = comparison?.leftRegion ?? comparison?.rightRegion;
+      const targetRegion = comparison?.rightRegion ?? comparison?.leftRegion;
       if (!targetRegion) return;
 
       setTransform(
@@ -349,7 +362,7 @@ export function App() {
   const detectedPartIds = useMemo(
     () =>
       bodyPartComparisons
-        .filter((item) => item.leftRegion || item.rightRegion)
+        .filter((item) => item.rightRegion || item.leftRegion)
         .map((item) => item.id),
     [bodyPartComparisons],
   );
@@ -452,137 +465,99 @@ export function App() {
   ]);
 
   return (
-    <div className="flex h-dvh w-full flex-col overflow-hidden bg-canvas text-text-primary">
-      <TopBar
-        mode={mode}
+    <main className="relative h-dvh w-full overflow-hidden bg-canvas text-text-primary">
+      <SplitViewport
+        canvasRef={canvasRef}
+        containerRef={viewportContainerRef}
+        leftImage={leftImage}
+        rightImage={rightImage}
+        splitRatio={splitRatio}
         dividerTheme={dividerTheme}
-        zoom={transform.zoom}
-        showPoseOverlay={showPoseOverlay}
-        hasAnyImage={Boolean(leftImage || rightImage)}
-        hasBothImages={Boolean(leftImage && rightImage)}
-        isSidebarCollapsed={isSidebarCollapsed}
-        onModeChange={setMode}
-        onToggleDividerTheme={() => setDividerTheme((t) => (t === 'white' ? 'black' : 'white'))}
-        onZoomIn={() => viewportInteraction.zoomByFactor(1.25)}
-        onZoomOut={() => viewportInteraction.zoomByFactor(0.8)}
-        onZoomActual={() => {
-          if (primaryImage) {
-            viewportInteraction.zoomToActual(primaryImage.width, primaryImage.height);
-          }
-        }}
-        onZoomFit={() => fitToViewport(leftImage, rightImage)}
-        onTogglePoseOverlay={() => setShowPoseOverlay((v) => !v)}
-        onSwapImages={handleSwapImages}
-        onClearImages={handleClearImages}
-        onOpenShortcuts={() => setIsShortcutsOpen(true)}
-        onExpandSidebar={() => setIsSidebarCollapsed(false)}
+        isSplitMode={mode === 'split'}
+        isSideBySideMode={mode === 'side-by-side'}
+        isPanning={viewportInteraction.isPanning}
+        rightInsetPx={isSidebarCollapsed ? 0 : 392}
+        onSplitRatioChange={setSplitRatio}
+        onUploadFile={handleUploadFile}
+        onPointerDownViewport={viewportInteraction.handlePointerDown}
+        onPointerMoveViewport={viewportInteraction.handlePointerMove}
+        onPointerUpViewport={viewportInteraction.handlePointerUp}
+        onPointerLeaveViewport={viewportInteraction.handlePointerLeave}
+        onWheelViewport={viewportInteraction.handleWheel}
       />
 
-      {uploadError && (
-        <div
-          role="alert"
-          className="flex items-center justify-between border-b border-status-danger/30 bg-panel px-4 py-2 text-xs text-status-danger"
-        >
-          <span>{uploadError}</span>
-          <button
-            type="button"
-            onClick={() => setUploadError(null)}
-            className="underline hover:opacity-80"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <SplitViewport
-          canvasRef={canvasRef}
-          containerRef={viewportContainerRef}
-          leftImage={leftImage}
-          rightImage={rightImage}
-          splitRatio={splitRatio}
-          dividerTheme={dividerTheme}
-          isSplitMode={mode === 'split'}
-          isSideBySideMode={mode === 'side-by-side'}
-          isPanning={viewportInteraction.isPanning}
-          onSplitRatioChange={setSplitRatio}
-          onUploadFile={handleUploadFile}
-          onPointerDownViewport={viewportInteraction.handlePointerDown}
-          onPointerMoveViewport={viewportInteraction.handlePointerMove}
-          onPointerUpViewport={viewportInteraction.handlePointerUp}
-          onPointerLeaveViewport={viewportInteraction.handlePointerLeave}
-          onWheelViewport={viewportInteraction.handleWheel}
-          overlayHud={<PixelInspectorHud sample={pixelSample} isLocked={isPixelLocked} />}
-        />
-
-        <RightSidebar
-          activeTab={activeTab}
-          isCollapsed={isSidebarCollapsed}
-          searchQuery={searchQuery}
-          onTabChange={setActiveTab}
-          onToggleCollapse={() => setIsSidebarCollapsed((v) => !v)}
-          onSearchQueryChange={setSearchQuery}
-        >
-          {activeTab === 'body-parts' && (
-            <BodyPartsPanel
-              comparisons={bodyPartComparisons}
-              activeBodyPart={activeBodyPart}
-              poseStatus={poseStatus}
-              poseError={poseError}
-              showPoseOverlay={showPoseOverlay}
-              hasAnyImage={Boolean(leftImage || rightImage)}
-              degreeThreshold={sampleRange.degree}
-              sizePreset={sampleRange.size}
-              searchQuery={searchQuery}
-              onSelectBodyPart={handleSelectBodyPart}
-              onRunDetection={() =>
-                void runPoseDetectionForAssets(
-                  leftImage,
-                  rightImage,
-                  sizePresetToNormalizedPadding(sampleRange.size),
-                )
+      <RightSidebar
+        activeTab={activeTab}
+        isCollapsed={isSidebarCollapsed}
+        searchQuery={searchQuery}
+        onTabChange={setActiveTab}
+        onToggleCollapse={() => setIsSidebarCollapsed((v) => !v)}
+        onSearchQueryChange={setSearchQuery}
+      >
+        {activeTab === 'body-parts' && (
+          <BodyPartsPanel
+            comparisons={bodyPartComparisons}
+            previewUrls={bodyPartPreviewUrls}
+            activeBodyPart={activeBodyPart}
+            poseStatus={poseStatus}
+            poseError={poseError}
+            degreeThreshold={sampleRange.degree}
+            searchQuery={searchQuery}
+            onSelectBodyPart={handleSelectBodyPart}
+          />
+        )}
+        {activeTab === 'sample-range' && (
+          <SampleRangePanel
+            settings={sampleRange}
+            diffStats={computedDiff?.stats ?? null}
+            searchQuery={searchQuery}
+            onChange={(next) => {
+              setSampleRange(next);
+              if (next.size !== sampleRange.size) {
+                handleSizePresetChange(next.size);
               }
-              onTogglePoseOverlay={() => setShowPoseOverlay((v) => !v)}
-              onSizePresetChange={handleSizePresetChange}
-            />
-          )}
-          {activeTab === 'sample-range' && (
-            <SampleRangePanel
-              settings={sampleRange}
-              diffStats={computedDiff?.stats ?? null}
-              searchQuery={searchQuery}
-              onChange={(next) => {
-                setSampleRange(next);
-                if (next.size !== sampleRange.size) {
-                  handleSizePresetChange(next.size);
-                }
-              }}
-            />
-          )}
-          {activeTab === 'pro-mode' && (
-            <ProModePanel
-              diffMode={diffMode}
-              amplificationPercent={amplificationPercent}
-              diffOpacityPercent={diffOpacityPercent}
-              overlayOpacityPercent={overlayOpacityPercent}
-              dividerTheme={dividerTheme}
-              pixelSample={pixelSample}
-              isPixelLocked={isPixelLocked}
-              canExportDiff={Boolean(computedDiff)}
-              searchQuery={searchQuery}
-              onDiffModeChange={setDiffMode}
-              onAmplificationChange={setAmplificationPercent}
-              onDiffOpacityChange={setDiffOpacityPercent}
-              onOverlayOpacityChange={setOverlayOpacityPercent}
-              onDividerThemeChange={setDividerTheme}
-              onTogglePixelLock={() => setIsPixelLocked((v) => !v)}
-              onExportDiffPng={handleExportDiffPng}
-            />
-          )}
-        </RightSidebar>
-      </div>
+            }}
+          />
+        )}
+        {activeTab === 'pro-mode' && (
+          <ProModePanel
+            mode={mode}
+            diffMode={diffMode}
+            amplificationPercent={amplificationPercent}
+            diffOpacityPercent={diffOpacityPercent}
+            overlayOpacityPercent={overlayOpacityPercent}
+            dividerTheme={dividerTheme}
+            showPoseOverlay={showPoseOverlay}
+            zoom={transform.zoom}
+            pixelSample={pixelSample}
+            isPixelLocked={isPixelLocked}
+            hasAnyImage={Boolean(leftImage || rightImage)}
+            hasBothImages={Boolean(leftImage && rightImage)}
+            canExportDiff={Boolean(computedDiff)}
+            searchQuery={searchQuery}
+            onModeChange={setMode}
+            onDiffModeChange={setDiffMode}
+            onAmplificationChange={setAmplificationPercent}
+            onDiffOpacityChange={setDiffOpacityPercent}
+            onOverlayOpacityChange={setOverlayOpacityPercent}
+            onDividerThemeChange={setDividerTheme}
+            onTogglePoseOverlay={() => setShowPoseOverlay((v) => !v)}
+            onZoomFit={() => fitToViewport(leftImage, rightImage)}
+            onZoomActual={() => {
+              if (primaryImage) {
+                viewportInteraction.zoomToActual(primaryImage.width, primaryImage.height);
+              }
+            }}
+            onSwapImages={handleSwapImages}
+            onClearImages={handleClearImages}
+            onTogglePixelLock={() => setIsPixelLocked((v) => !v)}
+            onExportDiffPng={handleExportDiffPng}
+            onOpenShortcuts={() => setIsShortcutsOpen(true)}
+          />
+        )}
+      </RightSidebar>
 
       <ShortcutsDialog open={isShortcutsOpen} onOpenChange={setIsShortcutsOpen} />
-    </div>
+    </main>
   );
 }

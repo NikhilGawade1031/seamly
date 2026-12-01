@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { GripVertical, ImagePlus, Upload } from 'lucide-react';
+import { GripVertical, Plus } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import type { DividerTheme, ImageSlotId, LoadedImageAsset } from '@/core/types';
 import { pointerXToSplitRatio } from '@/core/viewport/viewportMath';
@@ -14,6 +14,7 @@ export interface SplitViewportProps {
   isSplitMode: boolean;
   isSideBySideMode: boolean;
   isPanning: boolean;
+  rightInsetPx?: number;
   onSplitRatioChange: (ratio: number) => void;
   onUploadFile: (file: File, slot: ImageSlotId) => void;
   onPointerDownViewport: (e: React.PointerEvent<HTMLDivElement>) => void;
@@ -21,50 +22,12 @@ export interface SplitViewportProps {
   onPointerUpViewport: (e: React.PointerEvent<HTMLDivElement>) => void;
   onPointerLeaveViewport: () => void;
   onWheelViewport: (e: React.WheelEvent<HTMLDivElement>) => void;
-  overlayHud?: React.ReactNode;
-}
-
-interface EmptySlotCardProps {
-  slot: ImageSlotId;
-  title: string;
-  isDragActive: boolean;
-  onPickFile: () => void;
-}
-
-function EmptySlotCard({ slot, title, isDragActive, onPickFile }: EmptySlotCardProps) {
-  return (
-    <div
-      className={cn(
-        'pointer-events-auto flex max-w-xs flex-col items-center gap-3 rounded-xl border border-dashed px-6 py-5 text-center transition-colors duration-150',
-        isDragActive
-          ? 'border-accent bg-surface-elevated'
-          : 'border-border-strong bg-panel/85',
-      )}
-    >
-      <div className="flex size-10 items-center justify-center rounded-lg bg-surface-elevated text-text-secondary">
-        <ImagePlus className="size-5" aria-hidden="true" />
-      </div>
-      <div className="space-y-1">
-        <p className="text-sm font-medium text-text-primary">{title}</p>
-        <p className="text-pretty text-xs text-text-muted">
-          Drop an image here or browse locally.
-        </p>
-      </div>
-      <button
-        type="button"
-        onClick={onPickFile}
-        className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-foreground transition-opacity duration-150 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-      >
-        <Upload className="size-3.5" aria-hidden="true" />
-        <span>Select {slot === 'left' ? 'Before' : 'After'}</span>
-      </button>
-    </div>
-  );
 }
 
 /**
- * Full-bleed comparison viewport displaying two equal halves on launch,
- * separated by a crisp 1px white or black divider line and draggable slider handle.
+ * Full-bleed pure-black comparison viewport displaying two equal halves on launch,
+ * crisp 1px white/black divider line, draggable handle, small Before/After white chips,
+ * and icon-only "+" upload triggers with zero borders or extra canvas text.
  */
 export function SplitViewport({
   canvasRef,
@@ -76,6 +39,7 @@ export function SplitViewport({
   isSplitMode,
   isSideBySideMode,
   isPanning,
+  rightInsetPx = 0,
   onSplitRatioChange,
   onUploadFile,
   onPointerDownViewport,
@@ -83,7 +47,6 @@ export function SplitViewport({
   onPointerUpViewport,
   onPointerLeaveViewport,
   onWheelViewport,
-  overlayHud,
 }: SplitViewportProps) {
   const leftInputRef = useRef<HTMLInputElement | null>(null);
   const rightInputRef = useRef<HTMLInputElement | null>(null);
@@ -168,7 +131,11 @@ export function SplitViewport({
   };
 
   const dividerPercent = `${splitRatio * 100}%`;
+  const rightPercent = `${(1 - splitRatio) * 100}%`;
   const isWhiteDivider = dividerTheme === 'white';
+  const showDualHalves = isSplitMode || isSideBySideMode;
+  const leftWidth = isSplitMode ? dividerPercent : '50%';
+  const rightWidth = isSplitMode ? rightPercent : '50%';
 
   return (
     <div
@@ -182,11 +149,11 @@ export function SplitViewport({
       onPointerLeave={onPointerLeaveViewport}
       onWheel={onWheelViewport}
       className={cn(
-        'viewport-checkerboard relative flex-1 overflow-hidden select-none',
+        'relative h-full w-full overflow-hidden bg-canvas select-none',
         isPanning ? 'cursor-grabbing' : leftImage || rightImage ? 'cursor-grab' : 'cursor-default',
       )}
     >
-      {/* Hidden native file inputs for Left (Before) and Right (After) */}
+      {/* Hidden native file inputs */}
       <input
         ref={leftInputRef}
         type="file"
@@ -212,76 +179,77 @@ export function SplitViewport({
         }}
       />
 
-      {/* Synchronized comparison Canvas2D surface */}
-      <canvas
-        ref={canvasRef}
-        className="pointer-events-none absolute inset-0 size-full"
-      />
+      {/* Synchronized Canvas2D surface */}
+      <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 size-full" />
 
-      {overlayHud}
-
-      {/* Empty state upload prompts aligned to left/right halves */}
-      {!leftImage && (
-        <div
-          className="pointer-events-none absolute inset-y-0 left-0 z-10 flex items-center justify-center p-6"
-          style={{ width: isSplitMode ? dividerPercent : '50%' }}
+      {/* Left half overlay: small white Before chip + centered + upload button */}
+      <div
+        className={cn(
+          'pointer-events-none absolute inset-y-0 left-0 z-10 overflow-hidden transition-colors duration-150',
+          dragHoverSlot === 'left' && 'bg-surface/40',
+        )}
+        style={{ width: showDualHalves ? leftWidth : '50%' }}
+      >
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => leftInputRef.current?.click()}
+          aria-label="Upload Before image"
+          className="pointer-events-auto absolute top-4 left-4 rounded-sm bg-chip-bg px-2 py-0.5 text-[11px] font-medium text-chip-fg transition-opacity duration-150 hover:opacity-90 focus-visible:outline-none"
         >
-          <EmptySlotCard
-            slot="left"
-            title="Before (Image A)"
-            isDragActive={dragHoverSlot === 'left'}
-            onPickFile={() => leftInputRef.current?.click()}
-          />
-        </div>
-      )}
+          Before
+        </button>
 
-      {!rightImage && (
-        <div
-          className="pointer-events-none absolute inset-y-0 right-0 z-10 flex items-center justify-center p-6"
-          style={{ width: isSplitMode ? `${(1 - splitRatio) * 100}%` : '50%' }}
+        {!leftImage && (
+          <div className="flex size-full items-center justify-center">
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => leftInputRef.current?.click()}
+              aria-label="Upload Before image"
+              className="pointer-events-auto flex size-10 items-center justify-center rounded-full bg-surface-elevated text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none"
+            >
+              <Plus className="size-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Right half overlay: small white After chip + centered + upload button */}
+      <div
+        className={cn(
+          'pointer-events-none absolute inset-y-0 right-0 z-10 overflow-hidden transition-colors duration-150',
+          dragHoverSlot === 'right' && 'bg-surface/40',
+        )}
+        style={{ width: showDualHalves ? rightWidth : '50%' }}
+      >
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => rightInputRef.current?.click()}
+          aria-label="Upload After image"
+          className="pointer-events-auto absolute top-4 left-4 rounded-sm bg-chip-bg px-2 py-0.5 text-[11px] font-medium text-chip-fg transition-opacity duration-150 hover:opacity-90 focus-visible:outline-none"
         >
-          <EmptySlotCard
-            slot="right"
-            title="After (Image B)"
-            isDragActive={dragHoverSlot === 'right'}
-            onPickFile={() => rightInputRef.current?.click()}
-          />
-        </div>
-      )}
+          After
+        </button>
 
-      {/* Corner image labels when images are loaded */}
-      {(leftImage || rightImage) && (
-        <>
-          <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex items-center gap-2">
-            {leftImage && (
-              <button
-                type="button"
-                onClick={() => leftInputRef.current?.click()}
-                className="pointer-events-auto rounded-md border border-border-subtle bg-panel/90 px-2.5 py-1 text-xs text-text-secondary transition-colors duration-150 hover:border-border-strong hover:text-text-primary"
-              >
-                A: <span className="font-medium text-text-primary">{leftImage.name}</span>{' '}
-                <span className="tabular-nums text-text-muted">
-                  ({leftImage.width}×{leftImage.height})
-                </span>
-              </button>
-            )}
+        {!rightImage && (
+          <div
+            className="flex size-full items-center justify-center"
+            style={{ paddingRight: rightInsetPx > 0 ? `${rightInsetPx}px` : undefined }}
+          >
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => rightInputRef.current?.click()}
+              aria-label="Upload After image"
+              className="pointer-events-auto flex size-10 items-center justify-center rounded-full bg-surface-elevated text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none"
+            >
+              <Plus className="size-4" aria-hidden="true" />
+            </button>
           </div>
-          <div className="pointer-events-none absolute bottom-3 right-3 z-10 flex items-center gap-2">
-            {rightImage && (
-              <button
-                type="button"
-                onClick={() => rightInputRef.current?.click()}
-                className="pointer-events-auto rounded-md border border-border-subtle bg-panel/90 px-2.5 py-1 text-xs text-text-secondary transition-colors duration-150 hover:border-border-strong hover:text-text-primary"
-              >
-                B: <span className="font-medium text-text-primary">{rightImage.name}</span>{' '}
-                <span className="tabular-nums text-text-muted">
-                  ({rightImage.width}×{rightImage.height})
-                </span>
-              </button>
-            )}
-          </div>
-        </>
-      )}
+        )}
+      </div>
 
       {/* Side-by-side center separator */}
       {isSideBySideMode && (
@@ -310,26 +278,22 @@ export function SplitViewport({
           style={{ left: dividerPercent }}
           className="group absolute inset-y-0 z-20 w-6 -translate-x-1/2 cursor-ew-resize touch-none focus-visible:outline-none"
         >
-          {/* Crisp 1px divider line */}
           <div
             className={cn(
               'pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2',
-              isWhiteDivider
-                ? 'bg-divider-white shadow-[0_0_0_1px_var(--color-divider-halo-white)]'
-                : 'bg-divider-black shadow-[0_0_0_1px_var(--color-divider-halo-black)]',
+              isWhiteDivider ? 'bg-divider-white' : 'bg-divider-black',
             )}
           />
 
-          {/* Tactile draggable slider bar handle */}
           <div
             className={cn(
-              'pointer-events-none absolute top-1/2 left-1/2 flex h-11 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border transition-transform duration-150 group-hover:scale-105 group-focus-visible:ring-2 group-focus-visible:ring-accent',
+              'pointer-events-none absolute top-1/2 left-1/2 flex h-10 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full transition-transform duration-150 group-hover:scale-105',
               isWhiteDivider
-                ? 'border-divider-black/25 bg-divider-white text-divider-black'
-                : 'border-divider-white/25 bg-divider-black text-divider-white',
+                ? 'bg-divider-white text-divider-black'
+                : 'bg-divider-black text-divider-white',
             )}
           >
-            <GripVertical className="size-3.5" aria-hidden="true" />
+            <GripVertical className="size-3" aria-hidden="true" />
           </div>
         </div>
       )}
