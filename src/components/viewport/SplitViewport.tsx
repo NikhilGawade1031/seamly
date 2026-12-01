@@ -47,7 +47,7 @@ function EmptySlotCard({ slot, title, isDragActive, onPickFile }: EmptySlotCardP
       <div className="space-y-1">
         <p className="text-sm font-medium text-text-primary">{title}</p>
         <p className="text-pretty text-xs text-text-muted">
-          Drop an image onto the {slot} half or browse locally.
+          Drop an image here or browse locally.
         </p>
       </div>
       <button
