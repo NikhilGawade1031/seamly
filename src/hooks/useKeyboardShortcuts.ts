@@ -25,19 +25,20 @@ export interface ShortcutDefinition {
 }
 
 export const KEYBOARD_SHORTCUTS: readonly ShortcutDefinition[] = [
+  { keys: ['Ctrl', 'A'], description: 'Switch comparison mode', category: 'Modes' },
   { keys: ['Ctrl', 'B'], description: 'Toggle inspection sidebar', category: 'Inspection' },
+  { keys: ['1'], description: 'Side mode (default)', category: 'Modes' },
+  { keys: ['2'], description: 'Slide mode', category: 'Modes' },
+  { keys: ['3'], description: 'Fade mode', category: 'Modes' },
+  { keys: ['4'], description: 'Flicker mode', category: 'Modes' },
+  { keys: ['5'], description: 'Diff mode', category: 'Modes' },
+  { keys: ['K'], description: 'Toggle Sync Zoom & Pan', category: 'Modes' },
   { keys: ['D'], description: 'Toggle divider line (White / Black)', category: 'Viewport' },
   { keys: ['C'], description: 'Center split slider to 50%', category: 'Viewport' },
   { keys: ['←', '→'], description: 'Nudge split slider (Shift for 5%)', category: 'Viewport' },
   { keys: ['+', '-'], description: 'Zoom in / Zoom out', category: 'Viewport' },
   { keys: ['F', '0'], description: 'Fit image to split screen', category: 'Viewport' },
   { keys: ['Z'], description: 'Reset zoom to 100% actual pixels', category: 'Viewport' },
-  { keys: ['1'], description: 'Slide split mode', category: 'Modes' },
-  { keys: ['2'], description: 'Pixel Diff mode', category: 'Modes' },
-  { keys: ['3'], description: 'Overlay mode', category: 'Modes' },
-  { keys: ['4'], description: 'Side-by-side mode', category: 'Modes' },
-  { keys: ['V'], description: 'Cycle comparison modes', category: 'Modes' },
-  { keys: ['K'], description: 'Toggle Sync Zoom & Pan', category: 'Modes' },
   { keys: ['[', ']'], description: 'Previous / Next detected body part', category: 'Inspection' },
   { keys: ['L'], description: 'Lock / unlock pixel inspector coordinates', category: 'Inspection' },
   { keys: ['?'], description: 'Toggle keyboard shortcuts reference', category: 'Inspection' },
@@ -53,17 +54,25 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * Registers global keyboard shortcuts for Seamly including Ctrl+B sidebar toggle.
+ * Registers global keyboard shortcuts including Ctrl+A mode switching and Ctrl+B sidebar toggle.
  */
 export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers): void {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const lower = e.key.toLowerCase();
 
-      // Ctrl+B / Cmd+B toggles sidebar even from non-text contexts
+      // Ctrl+B / Cmd+B toggles sidebar
       if ((e.ctrlKey || e.metaKey) && !e.altKey && lower === 'b') {
         e.preventDefault();
         handlers.onToggleSidebar();
+        return;
+      }
+
+      // Ctrl+A / Cmd+A cycles comparison modes (skip if user is typing in an input)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && lower === 'a') {
+        if (isEditableTarget(e.target)) return;
+        e.preventDefault();
+        handlers.onCycleMode();
         return;
       }
 
@@ -83,19 +92,23 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers): void {
           break;
         case '1':
           e.preventDefault();
-          handlers.onSetMode('split');
+          handlers.onSetMode('side-by-side');
           break;
         case '2':
           e.preventDefault();
-          handlers.onSetMode('diff');
+          handlers.onSetMode('split');
           break;
         case '3':
           e.preventDefault();
-          handlers.onSetMode('overlay');
+          handlers.onSetMode('fade');
           break;
         case '4':
           e.preventDefault();
-          handlers.onSetMode('side-by-side');
+          handlers.onSetMode('flicker');
+          break;
+        case '5':
+          e.preventDefault();
+          handlers.onSetMode('diff');
           break;
         case 'v':
           e.preventDefault();

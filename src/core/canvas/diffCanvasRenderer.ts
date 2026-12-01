@@ -35,7 +35,8 @@ export interface RenderSceneParams {
   rightTransform?: ViewportTransform;
   mode: ComparisonMode;
   splitRatio: number;
-  overlayOpacity: number;
+  fadeAlpha: number;
+  flickerShowRight: boolean;
   diffCanvas: HTMLCanvasElement | null;
   diffOpacity: number;
   showPoseOverlay: boolean;
@@ -221,7 +222,8 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     rightTransform,
     mode,
     splitRatio,
-    overlayOpacity,
+    fadeAlpha,
+    flickerShowRight,
     diffCanvas,
     diffOpacity,
     showPoseOverlay,
@@ -299,12 +301,12 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     if (showPoseOverlay && rightImage && poseRight) {
       drawPoseOverlay(ctx, poseRight, rightImage, activeRightTransform, palette.poseB, palette.poseActive, activeBodyPart, 'right');
     }
-  } else if (mode === 'overlay') {
+  } else if (mode === 'fade') {
     if (leftImage) {
       drawBitmapWithTransform(ctx, leftImage.bitmap, transform, 1, leftRect, crispPixelGrid);
     }
     if (rightImage) {
-      drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, overlayOpacity, rightRect, crispPixelGrid);
+      drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, fadeAlpha, rightRect, crispPixelGrid);
     }
     if (showPoseOverlay && leftImage && poseLeft) {
       drawPoseOverlay(ctx, poseLeft, leftImage, transform, palette.poseA, palette.poseActive, activeBodyPart, 'left');
@@ -312,23 +314,39 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     if (showPoseOverlay && rightImage && poseRight) {
       drawPoseOverlay(ctx, poseRight, rightImage, activeRightTransform, palette.poseB, palette.poseActive, activeBodyPart, 'right');
     }
+  } else if (mode === 'flicker') {
+    if (flickerShowRight && rightImage) {
+      drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, 1, rightRect, crispPixelGrid);
+      if (showPoseOverlay && poseRight) {
+        drawPoseOverlay(ctx, poseRight, rightImage, activeRightTransform, palette.poseB, palette.poseActive, activeBodyPart, 'right');
+      }
+    } else if (leftImage) {
+      drawBitmapWithTransform(ctx, leftImage.bitmap, transform, 1, leftRect, crispPixelGrid);
+      if (showPoseOverlay && poseLeft) {
+        drawPoseOverlay(ctx, poseLeft, leftImage, transform, palette.poseA, palette.poseActive, activeBodyPart, 'left');
+      }
+    } else if (rightImage) {
+      drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, 1, rightRect, crispPixelGrid);
+    }
   } else if (mode === 'side-by-side') {
-    const halfWidth = Math.floor(viewportWidth / 2);
+    const splitX = Math.round(viewportWidth * splitRatio);
+    const leftOffsetX = -viewportWidth * (1 - splitRatio) * 0.5;
+    const rightOffsetX = viewportWidth * splitRatio * 0.5;
     const halfTransformLeft: ViewportTransform = {
       zoom: transform.zoom,
-      panX: transform.panX - viewportWidth * 0.25,
+      panX: transform.panX + leftOffsetX,
       panY: transform.panY,
     };
     const halfTransformRight: ViewportTransform = {
       zoom: activeRightTransform.zoom,
-      panX: activeRightTransform.panX + viewportWidth * 0.25,
+      panX: activeRightTransform.panX + rightOffsetX,
       panY: activeRightTransform.panY,
     };
 
     // Left pane
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, 0, halfWidth, viewportHeight);
+    ctx.rect(0, 0, splitX, viewportHeight);
     ctx.clip();
     if (leftImage) {
       drawBitmapWithTransform(ctx, leftImage.bitmap, halfTransformLeft, 1, leftRect, crispPixelGrid);
@@ -341,7 +359,7 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     // Right pane
     ctx.save();
     ctx.beginPath();
-    ctx.rect(halfWidth, 0, viewportWidth - halfWidth, viewportHeight);
+    ctx.rect(splitX, 0, Math.max(0, viewportWidth - splitX), viewportHeight);
     ctx.clip();
     if (rightImage) {
       drawBitmapWithTransform(ctx, rightImage.bitmap, halfTransformRight, 1, rightRect, crispPixelGrid);

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   computePixelDiff,
   computeRegionDiffPercent,
+  extractDiffSampleRegions,
   samplePixelPair,
   sizePresetToRadiusPx,
   type PixelBuffer,
@@ -117,5 +118,26 @@ describe('pixelDiffEngine', () => {
     expect(topLeftPct).toBeCloseTo(100, 5);
     expect(bottomRightPct).toBe(0);
     expect(sizePresetToRadiusPx('L')).toBe(16);
+  });
+
+  it('extracts clustered diff sample regions for localized changes', () => {
+    const a = makeSolidBuffer(120, 120, [0, 0, 0, 255]);
+    const b = makeSolidBuffer(120, 120, [0, 0, 0, 255]);
+    // Paint a localized 16x16 white patch at top-left
+    for (let y = 8; y < 24; y += 1) {
+      for (let x = 8; x < 24; x += 1) {
+        const idx = (y * 120 + x) * 4;
+        b.data[idx] = 255;
+        b.data[idx + 1] = 255;
+        b.data[idx + 2] = 255;
+      }
+    }
+
+    const regions = extractDiffSampleRegions(a, b, 5, 10);
+    expect(regions.length).toBeGreaterThanOrEqual(1);
+    expect(regions[0].boundingBox.centerX).toBeLessThan(0.35);
+    expect(regions[0].boundingBox.centerY).toBeLessThan(0.35);
+    expect(regions[0].widthPx).toBeGreaterThan(0);
+    expect(regions[0].heightPx).toBeGreaterThan(0);
   });
 });

@@ -13,9 +13,11 @@ export interface ProModePanelProps {
   mode: ComparisonMode;
   syncZoom: boolean;
   diffMode: DiffDisplayMode;
+  thresholdPercent: number;
   amplificationPercent: number;
   diffOpacityPercent: number;
-  overlayOpacityPercent: number;
+  fadeSpeedMs: number;
+  flickerIntervalMs: number;
   dividerTheme: DividerTheme;
   zoom: number;
   pixelSample: PixelSample | null;
@@ -27,9 +29,11 @@ export interface ProModePanelProps {
   onModeChange: (mode: ComparisonMode) => void;
   onToggleSyncZoom: () => void;
   onDiffModeChange: (mode: DiffDisplayMode) => void;
+  onThresholdChange: (value: number) => void;
   onAmplificationChange: (value: number) => void;
   onDiffOpacityChange: (value: number) => void;
-  onOverlayOpacityChange: (value: number) => void;
+  onFadeSpeedChange: (value: number) => void;
+  onFlickerIntervalChange: (value: number) => void;
   onDividerThemeChange: (theme: DividerTheme) => void;
   onZoomFit: () => void;
   onZoomActual: () => void;
@@ -42,10 +46,11 @@ export interface ProModePanelProps {
 }
 
 const VIEW_MODES: ReadonlyArray<{ id: ComparisonMode; label: string }> = [
-  { id: 'split', label: 'Slide' },
-  { id: 'diff', label: 'Diff' },
-  { id: 'overlay', label: 'Overlay' },
   { id: 'side-by-side', label: 'Side' },
+  { id: 'split', label: 'Slide' },
+  { id: 'fade', label: 'Fade' },
+  { id: 'flicker', label: 'Flicker' },
+  { id: 'diff', label: 'Diff' },
 ];
 
 const DIFF_MODES: ReadonlyArray<{ id: DiffDisplayMode; label: string }> = [
@@ -60,16 +65,18 @@ function formatRgba(rgba: PixelRGBA | null): string {
 }
 
 /**
- * Borderless Pro Mode tab holding inspection modes (Slide, Diff, Overlay, Side),
- * Sync Zoom toggle, diff visualization controls, live pixel inspector, and actions.
+ * Borderless Pro Mode tab holding inspection modes (Side, Slide, Fade, Flicker, Diff),
+ * Sync Zoom toggle, diff parameters, live pixel inspector, and actions.
  */
 export function ProModePanel({
   mode,
   syncZoom,
   diffMode,
+  thresholdPercent,
   amplificationPercent,
   diffOpacityPercent,
-  overlayOpacityPercent,
+  fadeSpeedMs,
+  flickerIntervalMs,
   dividerTheme,
   zoom,
   pixelSample,
@@ -81,9 +88,11 @@ export function ProModePanel({
   onModeChange,
   onToggleSyncZoom,
   onDiffModeChange,
+  onThresholdChange,
   onAmplificationChange,
   onDiffOpacityChange,
-  onOverlayOpacityChange,
+  onFadeSpeedChange,
+  onFlickerIntervalChange,
   onDividerThemeChange,
   onZoomFit,
   onZoomActual,
@@ -118,7 +127,7 @@ export function ProModePanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-4 gap-1 rounded-lg bg-control-badge p-1">
+        <div className="grid grid-cols-5 gap-1 rounded-lg bg-control-badge p-1">
           {VIEW_MODES.map((item) => {
             const active = mode === item.id;
             return (
@@ -127,7 +136,7 @@ export function ProModePanel({
                 type="button"
                 onClick={() => onModeChange(item.id)}
                 className={cn(
-                  'rounded-md py-1.5 text-xs font-medium transition-colors duration-150 focus-visible:outline-none',
+                  'rounded-md py-1.5 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none',
                   active
                     ? 'bg-control-thumb text-accent-foreground'
                     : 'text-text-secondary hover:text-text-primary',
@@ -155,6 +164,32 @@ export function ProModePanel({
             {syncZoom ? 'Synced' : 'Independent'}
           </button>
         </div>
+
+        {mode === 'fade' && (
+          <CapsuleSlider
+            label="Fade"
+            value={Math.round(fadeSpeedMs / 100)}
+            min={8}
+            max={50}
+            step={2}
+            unit="ds"
+            ariaLabel="Fade cycle duration"
+            onChange={(v) => onFadeSpeedChange(v * 100)}
+          />
+        )}
+
+        {mode === 'flicker' && (
+          <CapsuleSlider
+            label="Flicker"
+            value={flickerIntervalMs}
+            min={100}
+            max={1200}
+            step={50}
+            unit="ms"
+            ariaLabel="Flicker interval in milliseconds"
+            onChange={onFlickerIntervalChange}
+          />
+        )}
 
         {hasResolutionMismatch && (
           <button
@@ -193,6 +228,16 @@ export function ProModePanel({
 
         <div className="space-y-1">
           <CapsuleSlider
+            label="Threshold"
+            value={thresholdPercent}
+            min={0}
+            max={50}
+            step={1}
+            unit="%"
+            ariaLabel="Pixel difference threshold"
+            onChange={onThresholdChange}
+          />
+          <CapsuleSlider
             label="Gain"
             value={amplificationPercent}
             min={100}
@@ -211,16 +256,6 @@ export function ProModePanel({
             unit="%"
             ariaLabel="Diff layer opacity"
             onChange={onDiffOpacityChange}
-          />
-          <CapsuleSlider
-            label="Overlay"
-            value={overlayOpacityPercent}
-            min={0}
-            max={100}
-            step={1}
-            unit="%"
-            ariaLabel="Onion-skin overlay opacity"
-            onChange={onOverlayOpacityChange}
           />
         </div>
       </section>

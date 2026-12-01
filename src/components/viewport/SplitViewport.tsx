@@ -145,8 +145,8 @@ export function SplitViewport({
   const rightPercent = `${(1 - splitRatio) * 100}%`;
   const isWhiteDivider = dividerTheme === 'white';
   const showDualHalves = isSplitMode || isSideBySideMode;
-  const leftWidth = isSplitMode ? dividerPercent : '50%';
-  const rightWidth = isSplitMode ? rightPercent : '50%';
+  const leftWidth = showDualHalves ? dividerPercent : '50%';
+  const rightWidth = showDualHalves ? rightPercent : '50%';
 
   return (
     <div
@@ -263,19 +263,8 @@ export function SplitViewport({
         )}
       </div>
 
-      {/* Side-by-side center separator */}
-      {isSideBySideMode && (
-        <div
-          aria-hidden="true"
-          className={cn(
-            'pointer-events-none absolute inset-y-0 left-1/2 z-20 w-px -translate-x-1/2',
-            isWhiteDivider ? 'bg-divider-white' : 'bg-divider-black',
-          )}
-        />
-      )}
-
-      {/* Subtle thin divider line + smooth draggable slider handle in Split mode */}
-      {isSplitMode && (
+      {/* Subtle thin divider line + smooth draggable slider handle in Side and Slide modes */}
+      {showDualHalves && (
         <div
           role="slider"
           tabIndex={0}

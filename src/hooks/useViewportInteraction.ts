@@ -72,11 +72,13 @@ export function useViewportInteraction({
 
       let effectiveTransform = leftTransform;
       if (mode === 'side-by-side') {
-        const isRightPane = localX >= rect.width / 2;
+        const splitX = rect.width * splitRatio;
+        const isRightPane = localX >= splitX;
         const base = isRightPane ? rightTransform : leftTransform;
+        const paneOffsetX = isRightPane ? rect.width * splitRatio * 0.5 : -rect.width * (1 - splitRatio) * 0.5;
         effectiveTransform = {
           zoom: base.zoom,
-          panX: base.panX + (isRightPane ? rect.width * 0.25 : -rect.width * 0.25),
+          panX: base.panX + paneOffsetX,
           panY: base.panY,
         };
       } else if (!syncZoom && resolveActiveSlot(clientX) === 'right') {
@@ -89,7 +91,7 @@ export function useViewportInteraction({
         y: Math.floor(raw.y),
       };
     },
-    [containerRef, leftTransform, mode, resolveActiveSlot, rightTransform, syncZoom],
+    [containerRef, leftTransform, mode, resolveActiveSlot, rightTransform, splitRatio, syncZoom],
   );
 
   const handlePointerDown = useCallback(
@@ -176,8 +178,14 @@ export function useViewportInteraction({
       const container = containerRef.current;
       if (!container) return;
       const rect = container.getBoundingClientRect();
-      const anchorX = e.clientX - rect.left;
+      let anchorX = e.clientX - rect.left;
       const anchorY = e.clientY - rect.top;
+
+      if (mode === 'side-by-side') {
+        const splitX = rect.width * splitRatio;
+        const isRightPane = anchorX >= splitX;
+        anchorX -= isRightPane ? rect.width * splitRatio * 0.5 : -rect.width * (1 - splitRatio) * 0.5;
+      }
 
       const sensitivity = e.ctrlKey ? 0.01 : 0.0018;
       const factor = Math.exp(-e.deltaY * sensitivity);
@@ -197,10 +205,12 @@ export function useViewportInteraction({
     [
       containerRef,
       leftTransform,
+      mode,
       onLeftTransformChange,
       onRightTransformChange,
       resolveActiveSlot,
       rightTransform,
+      splitRatio,
       syncZoom,
     ],
   );

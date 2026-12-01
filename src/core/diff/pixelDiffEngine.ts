@@ -1,6 +1,7 @@
 import type {
   BoundingBoxNormalized,
   DiffComputationOptions,
+  DiffSampleRegion,
   DiffSummaryStats,
   PixelRGBA,
   PixelSample,
@@ -279,6 +280,159 @@ export function computeRegionDiffPercent(
   }
 
   return total > 0 ? (changed / total) * 100 : 0;
+}
+
+/**
+ * Detects clustered pixel-difference regions between two RGBA buffers so users can
+ * click any changed patch in Sample range to zoom directly to that region.
+ */
+export function extractDiffSampleRegions(
+  left: PixelBuffer,
+  right: PixelBuffer,
+  thresholdPercent = 6,
+  maxRegions = 12,
+): DiffSampleRegion[] {
+  const width = Math.max(left.width, right.width);
+  const height = Math.max(left.height, right.height);
+  if (width === 0 || height === 0) return [];
+
+  const gridCols = Math.min(48, Math.max(12, Math.round(width / 24)));
+  const gridRows = Math.min(48, Math.max(12, Math.round(height / 24)));
+  const cellW = width / gridCols;
+  const cellH = height / gridRows;
+  const thresholdNorm = Math.min(1, Math.max(0, thresholdPercent / 100));
+
+  const activeCells = new Uint8Array(gridCols * gridRows);
+  const cellChangeRatio = new Float32Array(gridCols * gridRows);
+
+  for (let gy = 0; gy < gridRows; gy += 1) {
+    const startY = Math.floor(gy * cellH);
+    const endY = Math.min(height, Math.ceil((gy + 1) * cellH));
+    for (let gx = 0; gx < gridCols; gx += 1) {
+      const startX = Math.floor(gx * cellW);
+      const endX = Math.min(width, Math.ceil((gx + 1) * cellW));
+
+      // Stride sample inside each grid cell for fast O(1)-ish clustering on 4K images
+      const stepX = Math.max(1, Math.floor((endX - startX) / 8));
+      const stepY = Math.max(1, Math.floor((endY - startY) / 8));
+      let samples = 0;
+      let changed = 0;
+
+      for (let y = startY; y < endY; y += stepY) {
+        for (let x = startX; x < endX; x += stepX) {
+          samples += 1;
+          const [lr, lg, lb, la] = readPixelAt(left, x, y);
+          const [rr, rg, rb, ra] = readPixelAt(right, x, y);
+          const dist = Math.sqrt(
+            (lr - rr) ** 2 + (lg - rg) ** 2 + (lb - rb) ** 2 + (la - ra) ** 2,
+          );
+          if (dist / MAX_RGBA_DISTANCE > thresholdNorm) {
+            changed += 1;
+          }
+        }
+      }
+
+      const ratio = samples > 0 ? changed / samples : 0;
+      const cellIdx = gy * gridCols + gx;
+      cellChangeRatio[cellIdx] = ratio;
+      if (ratio >= 0.04) {
+        activeCells[cellIdx] = 1;
+      }
+    }
+  }
+
+  // BFS 8-connected clustering of active cells
+  const visited = new Uint8Array(gridCols * gridRows);
+  const rawClusters: Array<{
+    minGx: number;
+    minGy: number;
+    maxGx: number;
+    maxGy: number;
+    score: number;
+    cellCount: number;
+  }> = [];
+
+  for (let gy = 0; gy < gridRows; gy += 1) {
+    for (let gx = 0; gx < gridCols; gx += 1) {
+      const idx = gy * gridCols + gx;
+      if (!activeCells[idx] || visited[idx]) continue;
+
+      const queue: number[] = [gx, gy];
+      visited[idx] = 1;
+      let minGx = gx;
+      let minGy = gy;
+      let maxGx = gx;
+      let maxGy = gy;
+      let score = 0;
+      let cellCount = 0;
+
+      while (queue.length > 0) {
+        const cy = queue.pop()!;
+        const cx = queue.pop()!;
+        const cIdx = cy * gridCols + cx;
+        score += cellChangeRatio[cIdx];
+        cellCount += 1;
+
+        minGx = Math.min(minGx, cx);
+        minGy = Math.min(minGy, cy);
+        maxGx = Math.max(maxGx, cx);
+        maxGy = Math.max(maxGy, cy);
+
+        for (let dy = -1; dy <= 1; dy += 1) {
+          for (let dx = -1; dx <= 1; dx += 1) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = cx + dx;
+            const ny = cy + dy;
+            if (nx < 0 || ny < 0 || nx >= gridCols || ny >= gridRows) continue;
+            const nIdx = ny * gridCols + nx;
+            if (activeCells[nIdx] && !visited[nIdx]) {
+              visited[nIdx] = 1;
+              queue.push(nx, ny);
+            }
+          }
+        }
+      }
+
+      rawClusters.push({ minGx, minGy, maxGx, maxGy, score, cellCount });
+    }
+  }
+
+  // Sort by significance and ignore full-frame blanket cluster if smaller ones exist
+  rawClusters.sort((a, b) => b.score - a.score);
+
+  const paddingNorm = 0.015;
+  const regions: DiffSampleRegion[] = [];
+
+  for (const cluster of rawClusters) {
+    if (regions.length >= maxRegions) break;
+    const minX = Math.max(0, (cluster.minGx * cellW) / width - paddingNorm);
+    const minY = Math.max(0, (cluster.minGy * cellH) / height - paddingNorm);
+    const maxX = Math.min(1, ((cluster.maxGx + 1) * cellW) / width + paddingNorm);
+    const maxY = Math.min(1, ((cluster.maxGy + 1) * cellH) / height + paddingNorm);
+
+    const boxW = Math.max(0.02, maxX - minX);
+    const boxH = Math.max(0.02, maxY - minY);
+
+    regions.push({
+      id: `diff-region-${regions.length + 1}`,
+      index: regions.length + 1,
+      boundingBox: {
+        minX,
+        minY,
+        maxX: Math.min(1, minX + boxW),
+        maxY: Math.min(1, minY + boxH),
+        width: boxW,
+        height: boxH,
+        centerX: minX + boxW / 2,
+        centerY: minY + boxH / 2,
+      },
+      widthPx: Math.max(1, Math.round(boxW * width)),
+      heightPx: Math.max(1, Math.round(boxH * height)),
+      diffPercent: Math.min(100, (cluster.score / cluster.cellCount) * 100),
+    });
+  }
+
+  return regions;
 }
 
 /**

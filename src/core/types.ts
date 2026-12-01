@@ -2,7 +2,7 @@ export type ImageSlotId = 'left' | 'right';
 
 export type DividerTheme = 'white' | 'black';
 
-export type ComparisonMode = 'split' | 'diff' | 'overlay' | 'side-by-side';
+export type ComparisonMode = 'side-by-side' | 'split' | 'fade' | 'flicker' | 'diff';
 
 export type DiffDisplayMode = 'heatmap' | 'mask' | 'rgb';
 
@@ -109,6 +109,15 @@ export interface DiffResult {
   height: number;
   imageData: ImageData;
   stats: DiffSummaryStats;
+}
+
+export interface DiffSampleRegion {
+  id: string;
+  index: number;
+  boundingBox: BoundingBoxNormalized;
+  widthPx: number;
+  heightPx: number;
+  diffPercent: number;
 }
 
 export interface PoseLandmarkPoint {
