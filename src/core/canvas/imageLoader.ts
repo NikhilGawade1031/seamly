@@ -72,6 +72,40 @@ export async function loadImageAssetFromFile(
 }
 
 /**
+ * Builds an aligned PixelBuffer at (targetWidth x targetHeight) for diff calculation
+ * without mutating or degrading the original LoadedImageAsset bitmap.
+ */
+export function extractAlignedPixelBuffer(
+  asset: LoadedImageAsset,
+  targetWidth: number,
+  targetHeight: number,
+): { width: number; height: number; data: Uint8ClampedArray } {
+  if (asset.width === targetWidth && asset.height === targetHeight) {
+    return { width: asset.width, height: asset.height, data: asset.imageData.data };
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    return { width: asset.width, height: asset.height, data: asset.imageData.data };
+  }
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  const scale = Math.min(targetWidth / asset.width, targetHeight / asset.height);
+  const drawW = asset.width * scale;
+  const drawH = asset.height * scale;
+  const offsetX = (targetWidth - drawW) / 2;
+  const offsetY = (targetHeight - drawH) / 2;
+
+  ctx.drawImage(asset.bitmap, offsetX, offsetY, drawW, drawH);
+  const imgData = ctx.getImageData(0, 0, targetWidth, targetHeight);
+  return { width: targetWidth, height: targetHeight, data: imgData.data };
+}
+
+/**
  * Resamples an image asset onto a target canvas size (fitted proportionally centered)
  * so mismatched Before/After resolutions align accurately in split-screen and diff modes.
  */

@@ -15,6 +15,13 @@ export interface CanvasPaletteTokens {
   dividerBlack: string;
 }
 
+export interface AlignedDrawRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface RenderSceneParams {
   ctx: CanvasRenderingContext2D;
   viewportWidth: number;
@@ -22,6 +29,8 @@ export interface RenderSceneParams {
   dpr: number;
   leftImage: LoadedImageAsset | null;
   rightImage: LoadedImageAsset | null;
+  isAutoAligned?: boolean;
+  crispPixelGrid?: boolean;
   transform: ViewportTransform;
   rightTransform?: ViewportTransform;
   mode: ComparisonMode;
@@ -65,19 +74,49 @@ export function resolveCanvasPalette(element: HTMLElement): CanvasPaletteTokens 
   };
 }
 
+/**
+ * Computes a centered proportional rectangle inside (refW x refH) so mismatched image resolutions
+ * align visually without ever downsampling or mutating the native ImageBitmap.
+ */
+export function computeAlignedDrawRect(
+  imageWidth: number,
+  imageHeight: number,
+  refWidth: number,
+  refHeight: number,
+): AlignedDrawRect {
+  if (imageWidth === refWidth && imageHeight === refHeight) {
+    return { x: 0, y: 0, width: imageWidth, height: imageHeight };
+  }
+  const scale = Math.min(refWidth / imageWidth, refHeight / imageHeight);
+  const width = imageWidth * scale;
+  const height = imageHeight * scale;
+  return {
+    x: (refWidth - width) / 2,
+    y: (refHeight - height) / 2,
+    width,
+    height,
+  };
+}
+
 function drawBitmapWithTransform(
   ctx: CanvasRenderingContext2D,
   bitmap: ImageBitmap | HTMLCanvasElement,
   transform: ViewportTransform,
   alpha = 1,
+  drawRect?: AlignedDrawRect,
+  crispPixelGrid = false,
 ): void {
   ctx.save();
   ctx.globalAlpha = alpha;
-  ctx.imageSmoothingEnabled = transform.zoom < 3;
+  ctx.imageSmoothingEnabled = !(crispPixelGrid && transform.zoom >= 8);
   ctx.imageSmoothingQuality = 'high';
   ctx.translate(transform.panX, transform.panY);
   ctx.scale(transform.zoom, transform.zoom);
-  ctx.drawImage(bitmap, 0, 0);
+  if (drawRect) {
+    ctx.drawImage(bitmap, drawRect.x, drawRect.y, drawRect.width, drawRect.height);
+  } else {
+    ctx.drawImage(bitmap, 0, 0);
+  }
   ctx.restore();
 }
 
@@ -176,6 +215,8 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     dpr,
     leftImage,
     rightImage,
+    isAutoAligned = false,
+    crispPixelGrid = false,
     transform,
     rightTransform,
     mode,
@@ -191,6 +232,23 @@ export function renderComparisonScene(params: RenderSceneParams): void {
   } = params;
 
   const activeRightTransform = rightTransform ?? transform;
+  const refWidth =
+    isAutoAligned && leftImage && rightImage
+      ? Math.max(leftImage.width, rightImage.width)
+      : leftImage?.width ?? rightImage?.width ?? 0;
+  const refHeight =
+    isAutoAligned && leftImage && rightImage
+      ? Math.max(leftImage.height, rightImage.height)
+      : leftImage?.height ?? rightImage?.height ?? 0;
+
+  const leftRect =
+    isAutoAligned && leftImage && rightImage
+      ? computeAlignedDrawRect(leftImage.width, leftImage.height, refWidth, refHeight)
+      : undefined;
+  const rightRect =
+    isAutoAligned && leftImage && rightImage
+      ? computeAlignedDrawRect(rightImage.width, rightImage.height, refWidth, refHeight)
+      : undefined;
 
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -205,7 +263,7 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     ctx.rect(0, 0, splitX, viewportHeight);
     ctx.clip();
     if (leftImage) {
-      drawBitmapWithTransform(ctx, leftImage.bitmap, transform);
+      drawBitmapWithTransform(ctx, leftImage.bitmap, transform, 1, leftRect, crispPixelGrid);
       if (showPoseOverlay && poseLeft) {
         drawPoseOverlay(ctx, poseLeft, leftImage, transform, palette.poseA, palette.poseActive, activeBodyPart, 'left');
       }
@@ -218,7 +276,7 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     ctx.rect(splitX, 0, Math.max(0, viewportWidth - splitX), viewportHeight);
     ctx.clip();
     if (rightImage) {
-      drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform);
+      drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, 1, rightRect, crispPixelGrid);
       if (showPoseOverlay && poseRight) {
         drawPoseOverlay(ctx, poseRight, rightImage, activeRightTransform, palette.poseB, palette.poseActive, activeBodyPart, 'right');
       }
@@ -226,13 +284,13 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     ctx.restore();
   } else if (mode === 'diff') {
     if (leftImage) {
-      drawBitmapWithTransform(ctx, leftImage.bitmap, transform, 1);
+      drawBitmapWithTransform(ctx, leftImage.bitmap, transform, 1, leftRect, crispPixelGrid);
     } else if (rightImage) {
-      drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, 1);
+      drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, 1, rightRect, crispPixelGrid);
     }
 
     if (diffCanvas) {
-      drawBitmapWithTransform(ctx, diffCanvas, transform, diffOpacity);
+      drawBitmapWithTransform(ctx, diffCanvas, transform, diffOpacity, undefined, crispPixelGrid);
     }
 
     if (showPoseOverlay && leftImage && poseLeft) {
@@ -243,10 +301,10 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     }
   } else if (mode === 'overlay') {
     if (leftImage) {
-      drawBitmapWithTransform(ctx, leftImage.bitmap, transform, 1);
+      drawBitmapWithTransform(ctx, leftImage.bitmap, transform, 1, leftRect, crispPixelGrid);
     }
     if (rightImage) {
-      drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, overlayOpacity);
+      drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, overlayOpacity, rightRect, crispPixelGrid);
     }
     if (showPoseOverlay && leftImage && poseLeft) {
       drawPoseOverlay(ctx, poseLeft, leftImage, transform, palette.poseA, palette.poseActive, activeBodyPart, 'left');
@@ -273,7 +331,7 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     ctx.rect(0, 0, halfWidth, viewportHeight);
     ctx.clip();
     if (leftImage) {
-      drawBitmapWithTransform(ctx, leftImage.bitmap, halfTransformLeft);
+      drawBitmapWithTransform(ctx, leftImage.bitmap, halfTransformLeft, 1, leftRect, crispPixelGrid);
       if (showPoseOverlay && poseLeft) {
         drawPoseOverlay(ctx, poseLeft, leftImage, halfTransformLeft, palette.poseA, palette.poseActive, activeBodyPart, 'left');
       }
@@ -286,7 +344,7 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     ctx.rect(halfWidth, 0, viewportWidth - halfWidth, viewportHeight);
     ctx.clip();
     if (rightImage) {
-      drawBitmapWithTransform(ctx, rightImage.bitmap, halfTransformRight);
+      drawBitmapWithTransform(ctx, rightImage.bitmap, halfTransformRight, 1, rightRect, crispPixelGrid);
       if (showPoseOverlay && poseRight) {
         drawPoseOverlay(ctx, poseRight, rightImage, halfTransformRight, palette.poseB, palette.poseActive, activeBodyPart, 'right');
       }
