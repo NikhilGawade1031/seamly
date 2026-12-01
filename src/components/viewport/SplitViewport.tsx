@@ -161,7 +161,13 @@ export function SplitViewport({
       onDoubleClick={onDoubleClickViewport}
       className={cn(
         'relative h-full w-full overflow-hidden bg-canvas select-none',
-        isPanning ? 'cursor-grabbing' : leftImage || rightImage ? 'cursor-grab' : 'cursor-default',
+        isSplitMode
+          ? 'cursor-default'
+          : isPanning
+            ? 'cursor-grabbing'
+            : leftImage || rightImage
+              ? 'cursor-grab'
+              : 'cursor-default',
       )}
     >
       {/* Hidden native file inputs */}

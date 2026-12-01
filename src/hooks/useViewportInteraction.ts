@@ -100,6 +100,7 @@ export function useViewportInteraction({
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      if (mode === 'split') return;
       if (e.button !== 0 && e.button !== 1) return;
       e.currentTarget.setPointerCapture(e.pointerId);
       dragStateRef.current = {
@@ -111,7 +112,7 @@ export function useViewportInteraction({
       };
       setIsPanning(true);
     },
-    [resolveActiveSlot],
+    [mode, resolveActiveSlot],
   );
 
   const handlePointerMove = useCallback(
