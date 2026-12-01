@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ShortcutsDialog } from '@/components/dialogs/ShortcutsDialog';
 import { TopBar } from '@/components/layout/TopBar';
+import { BodyPartsPanel } from '@/components/sidebar/BodyPartsPanel';
 import { ProModePanel } from '@/components/sidebar/ProModePanel';
 import { RightSidebar } from '@/components/sidebar/RightSidebar';
 import { SampleRangePanel } from '@/components/sidebar/SampleRangePanel';
@@ -12,15 +13,24 @@ import {
   computePixelDiff,
   diffBufferToCanvas,
   samplePixelPair,
+  sizePresetToRadiusPx,
 } from '@/core/diff/pixelDiffEngine';
+import {
+  classifyPoseLandmarks,
+  compareBodyParts,
+} from '@/core/pose/bodyPartClassifier';
+import { poseService, type PoseEngineStatus } from '@/core/pose/poseService';
 import type {
+  BodyPartId,
   ComparisonMode,
   DiffDisplayMode,
   DividerTheme,
   ImageCoordinate,
   ImageSlotId,
   LoadedImageAsset,
+  PoseDetectionResult,
   SampleRangeSettings,
+  SampleSizePreset,
   SidebarTabId,
   ViewportTransform,
 } from '@/core/types';
@@ -28,6 +38,7 @@ import {
   clampSplitRatio,
   computeFitTransform,
   DEFAULT_SPLIT_RATIO,
+  frameNormalizedBounds,
 } from '@/core/viewport/viewportMath';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useViewportInteraction } from '@/hooks/useViewportInteraction';
@@ -36,9 +47,25 @@ import { createLogger } from '@/lib/logger';
 const logger = createLogger('App');
 const MODE_CYCLE: readonly ComparisonMode[] = ['split', 'diff', 'overlay', 'side-by-side'];
 
+function sizePresetToNormalizedPadding(size: SampleSizePreset): number {
+  switch (size) {
+    case 'XS':
+      return 0.015;
+    case 'S':
+      return 0.025;
+    case 'M':
+      return 0.04;
+    case 'L':
+      return 0.06;
+    case 'XL':
+      return 0.09;
+  }
+}
+
 export function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewportContainerRef = useRef<HTMLDivElement | null>(null);
+  const detectionRunIdRef = useRef(0);
 
   const [leftImage, setLeftImage] = useState<LoadedImageAsset | null>(null);
   const [rightImage, setRightImage] = useState<LoadedImageAsset | null>(null);
@@ -49,7 +76,7 @@ export function App() {
   const [splitRatio, setSplitRatio] = useState<number>(DEFAULT_SPLIT_RATIO);
   const [transform, setTransform] = useState<ViewportTransform>({ zoom: 1, panX: 0, panY: 0 });
 
-  const [activeTab, setActiveTab] = useState<SidebarTabId>('sample-range');
+  const [activeTab, setActiveTab] = useState<SidebarTabId>('body-parts');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showPoseOverlay, setShowPoseOverlay] = useState(true);
@@ -69,6 +96,12 @@ export function App() {
   const [diffOpacityPercent, setDiffOpacityPercent] = useState(85);
   const [overlayOpacityPercent, setOverlayOpacityPercent] = useState(50);
 
+  const [poseLeft, setPoseLeft] = useState<PoseDetectionResult | null>(null);
+  const [poseRight, setPoseRight] = useState<PoseDetectionResult | null>(null);
+  const [poseStatus, setPoseStatus] = useState<PoseEngineStatus>('idle');
+  const [poseError, setPoseError] = useState<string | null>(null);
+  const [activeBodyPart, setActiveBodyPart] = useState<BodyPartId | null>(null);
+
   const primaryImage = leftImage ?? rightImage;
 
   const fitToViewport = useCallback(
@@ -80,6 +113,43 @@ export function App() {
       setTransform(
         computeFitTransform(target.width, target.height, { width: rect.width, height: rect.height }),
       );
+    },
+    [],
+  );
+
+  const runPoseDetectionForAssets = useCallback(
+    async (imgA: LoadedImageAsset | null, imgB: LoadedImageAsset | null, paddingNorm: number) => {
+      if (!imgA && !imgB) {
+        setPoseLeft(null);
+        setPoseRight(null);
+        setPoseStatus('idle');
+        return;
+      }
+
+      const runId = ++detectionRunIdRef.current;
+      setPoseError(null);
+      setPoseStatus(poseService.getStatus() === 'idle' ? 'initializing' : 'detecting');
+
+      try {
+        const [resLeft, resRight] = await Promise.all([
+          imgA ? poseService.detectPose(imgA, paddingNorm) : Promise.resolve(null),
+          imgB ? poseService.detectPose(imgB, paddingNorm) : Promise.resolve(null),
+        ]);
+
+        if (runId !== detectionRunIdRef.current) return;
+        setPoseLeft(resLeft);
+        setPoseRight(resRight);
+        setPoseStatus('ready');
+      } catch (error) {
+        if (runId !== detectionRunIdRef.current) return;
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'Unable to initialize MediaPipe Pose Landmarker.';
+        logger.warn('Pose detection error', { message });
+        setPoseStatus('error');
+        setPoseError(message);
+      }
     },
     [],
   );
@@ -104,38 +174,46 @@ export function App() {
       try {
         setUploadError(null);
         const asset = await loadImageAssetFromFile(file, slot);
+        const paddingNorm = sizePresetToNormalizedPadding(sampleRange.size);
+
+        let nextLeft = leftImage;
+        let nextRight = rightImage;
+
         if (slot === 'left') {
-          setLeftImage((prev) => {
-            disposeImageAsset(prev);
-            return asset;
-          });
+          disposeImageAsset(leftImage);
+          nextLeft = asset;
+          setLeftImage(asset);
           if (!rightImage) {
             fitToViewport(asset, null);
           }
         } else {
-          setRightImage((prev) => {
-            disposeImageAsset(prev);
-            return asset;
-          });
+          disposeImageAsset(rightImage);
+          nextRight = asset;
+          setRightImage(asset);
           if (!leftImage) {
             fitToViewport(null, asset);
           }
         }
+
+        void runPoseDetectionForAssets(nextLeft, nextRight, paddingNorm);
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Failed to load image.';
         logger.warn('Image upload failed', { slot, message });
         setUploadError(message);
       }
     },
-    [fitToViewport, leftImage, rightImage],
+    [fitToViewport, leftImage, rightImage, runPoseDetectionForAssets, sampleRange.size],
   );
 
   const handleSwapImages = useCallback(() => {
     setLeftImage(rightImage);
     setRightImage(leftImage);
-  }, [leftImage, rightImage]);
+    setPoseLeft(poseRight);
+    setPoseRight(poseLeft);
+  }, [leftImage, poseLeft, poseRight, rightImage]);
 
   const handleClearImages = useCallback(() => {
+    detectionRunIdRef.current += 1;
     setLeftImage((prev) => {
       disposeImageAsset(prev);
       return null;
@@ -144,10 +222,33 @@ export function App() {
       disposeImageAsset(prev);
       return null;
     });
+    setPoseLeft(null);
+    setPoseRight(null);
+    setPoseStatus('idle');
+    setPoseError(null);
+    setActiveBodyPart(null);
     setTransform({ zoom: 1, panX: 0, panY: 0 });
     setCursorCoord(null);
     setIsPixelLocked(false);
   }, []);
+
+  const handleSizePresetChange = useCallback(
+    (size: SampleSizePreset) => {
+      setSampleRange((prev) => ({
+        ...prev,
+        size,
+        pixel: sizePresetToRadiusPx(size),
+      }));
+      const paddingNorm = sizePresetToNormalizedPadding(size);
+      setPoseLeft((prev) =>
+        prev ? classifyPoseLandmarks('left', prev.landmarks, prev.inferenceMs, paddingNorm) : null,
+      );
+      setPoseRight((prev) =>
+        prev ? classifyPoseLandmarks('right', prev.landmarks, prev.inferenceMs, paddingNorm) : null,
+      );
+    },
+    [],
+  );
 
   const computedDiff = useMemo(() => {
     if (!leftImage || !rightImage) return null;
@@ -167,6 +268,55 @@ export function App() {
       canvas: diffBufferToCanvas(buffer),
     };
   }, [amplificationPercent, diffMode, leftImage, rightImage, sampleRange.percent, sampleRange.pixel]);
+
+  const bodyPartComparisons = useMemo(
+    () =>
+      compareBodyParts(
+        poseLeft,
+        poseRight,
+        leftImage
+          ? { width: leftImage.width, height: leftImage.height, data: leftImage.imageData.data }
+          : null,
+        rightImage
+          ? { width: rightImage.width, height: rightImage.height, data: rightImage.imageData.data }
+          : null,
+        sampleRange.percent,
+      ),
+    [leftImage, poseLeft, poseRight, rightImage, sampleRange.percent],
+  );
+
+  const handleSelectBodyPart = useCallback(
+    (partId: BodyPartId | null) => {
+      setActiveBodyPart(partId);
+      const container = viewportContainerRef.current;
+      if (!container || !primaryImage) return;
+      const rect = container.getBoundingClientRect();
+
+      if (!partId) {
+        setTransform(
+          computeFitTransform(primaryImage.width, primaryImage.height, {
+            width: rect.width,
+            height: rect.height,
+          }),
+        );
+        return;
+      }
+
+      const comparison = bodyPartComparisons.find((c) => c.id === partId);
+      const targetRegion = comparison?.leftRegion ?? comparison?.rightRegion;
+      if (!targetRegion) return;
+
+      setTransform(
+        frameNormalizedBounds(
+          targetRegion.boundingBox,
+          primaryImage.width,
+          primaryImage.height,
+          { width: rect.width, height: rect.height },
+        ),
+      );
+    },
+    [bodyPartComparisons, primaryImage],
+  );
 
   const pixelSample = useMemo(() => {
     if (!cursorCoord || (!leftImage && !rightImage)) return null;
@@ -196,6 +346,14 @@ export function App() {
     }, 'image/png');
   }, [computedDiff]);
 
+  const detectedPartIds = useMemo(
+    () =>
+      bodyPartComparisons
+        .filter((item) => item.leftRegion || item.rightRegion)
+        .map((item) => item.id),
+    [bodyPartComparisons],
+  );
+
   const shortcutHandlers = useMemo(
     () => ({
       onToggleDividerTheme: () => setDividerTheme((t) => (t === 'white' ? 'black' : 'white')),
@@ -219,10 +377,18 @@ export function App() {
           viewportInteraction.zoomToFit(primaryImage.width, primaryImage.height);
         }
       },
-      onCycleBodyPart: () => {},
+      onCycleBodyPart: (direction: -1 | 1) => {
+        if (detectedPartIds.length === 0) return;
+        const currIdx = activeBodyPart ? detectedPartIds.indexOf(activeBodyPart) : -1;
+        const nextIdx =
+          currIdx === -1
+            ? 0
+            : (currIdx + direction + detectedPartIds.length) % detectedPartIds.length;
+        handleSelectBodyPart(detectedPartIds[nextIdx]);
+      },
       onToggleShortcutsDialog: () => setIsShortcutsOpen((v) => !v),
     }),
-    [primaryImage, viewportInteraction],
+    [activeBodyPart, detectedPartIds, handleSelectBodyPart, primaryImage, viewportInteraction],
   );
 
   useKeyboardShortcuts(shortcutHandlers);
@@ -259,9 +425,9 @@ export function App() {
         diffCanvas: computedDiff?.canvas ?? null,
         diffOpacity: diffOpacityPercent / 100,
         showPoseOverlay,
-        poseLeft: null,
-        poseRight: null,
-        activeBodyPart: null,
+        poseLeft,
+        poseRight,
+        activeBodyPart,
         palette: resolveCanvasPalette(container),
       });
     };
@@ -271,11 +437,14 @@ export function App() {
     observer.observe(container);
     return () => observer.disconnect();
   }, [
+    activeBodyPart,
     computedDiff,
     diffOpacityPercent,
     leftImage,
     mode,
     overlayOpacityPercent,
+    poseLeft,
+    poseRight,
     rightImage,
     showPoseOverlay,
     splitRatio,
@@ -354,12 +523,40 @@ export function App() {
           onToggleCollapse={() => setIsSidebarCollapsed((v) => !v)}
           onSearchQueryChange={setSearchQuery}
         >
+          {activeTab === 'body-parts' && (
+            <BodyPartsPanel
+              comparisons={bodyPartComparisons}
+              activeBodyPart={activeBodyPart}
+              poseStatus={poseStatus}
+              poseError={poseError}
+              showPoseOverlay={showPoseOverlay}
+              hasAnyImage={Boolean(leftImage || rightImage)}
+              degreeThreshold={sampleRange.degree}
+              sizePreset={sampleRange.size}
+              searchQuery={searchQuery}
+              onSelectBodyPart={handleSelectBodyPart}
+              onRunDetection={() =>
+                void runPoseDetectionForAssets(
+                  leftImage,
+                  rightImage,
+                  sizePresetToNormalizedPadding(sampleRange.size),
+                )
+              }
+              onTogglePoseOverlay={() => setShowPoseOverlay((v) => !v)}
+              onSizePresetChange={handleSizePresetChange}
+            />
+          )}
           {activeTab === 'sample-range' && (
             <SampleRangePanel
               settings={sampleRange}
               diffStats={computedDiff?.stats ?? null}
               searchQuery={searchQuery}
-              onChange={setSampleRange}
+              onChange={(next) => {
+                setSampleRange(next);
+                if (next.size !== sampleRange.size) {
+                  handleSizePresetChange(next.size);
+                }
+              }}
             />
           )}
           {activeTab === 'pro-mode' && (
@@ -381,11 +578,6 @@ export function App() {
               onTogglePixelLock={() => setIsPixelLocked((v) => !v)}
               onExportDiffPng={handleExportDiffPng}
             />
-          )}
-          {activeTab === 'body-parts' && (
-            <div className="rounded-xl border border-border-subtle bg-surface p-4 text-xs text-text-secondary">
-              Body-part pose classification module loading in next step.
-            </div>
           )}
         </RightSidebar>
       </div>
