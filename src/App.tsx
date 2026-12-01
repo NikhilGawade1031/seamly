@@ -1,16 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ShortcutsDialog } from '@/components/dialogs/ShortcutsDialog';
 import { TopBar } from '@/components/layout/TopBar';
+import { ProModePanel } from '@/components/sidebar/ProModePanel';
 import { RightSidebar } from '@/components/sidebar/RightSidebar';
+import { SampleRangePanel } from '@/components/sidebar/SampleRangePanel';
+import { PixelInspectorHud } from '@/components/viewport/PixelInspectorHud';
 import { SplitViewport } from '@/components/viewport/SplitViewport';
 import { renderComparisonScene, resolveCanvasPalette } from '@/core/canvas/diffCanvasRenderer';
 import { disposeImageAsset, loadImageAssetFromFile } from '@/core/canvas/imageLoader';
+import {
+  computePixelDiff,
+  diffBufferToCanvas,
+  samplePixelPair,
+} from '@/core/diff/pixelDiffEngine';
 import type {
   ComparisonMode,
+  DiffDisplayMode,
   DividerTheme,
   ImageCoordinate,
   ImageSlotId,
   LoadedImageAsset,
+  SampleRangeSettings,
   SidebarTabId,
   ViewportTransform,
 } from '@/core/types';
@@ -39,7 +49,7 @@ export function App() {
   const [splitRatio, setSplitRatio] = useState<number>(DEFAULT_SPLIT_RATIO);
   const [transform, setTransform] = useState<ViewportTransform>({ zoom: 1, panX: 0, panY: 0 });
 
-  const [activeTab, setActiveTab] = useState<SidebarTabId>('body-parts');
+  const [activeTab, setActiveTab] = useState<SidebarTabId>('sample-range');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showPoseOverlay, setShowPoseOverlay] = useState(true);
@@ -47,6 +57,17 @@ export function App() {
 
   const [cursorCoord, setCursorCoord] = useState<ImageCoordinate | null>(null);
   const [isPixelLocked, setIsPixelLocked] = useState(false);
+
+  const [sampleRange, setSampleRange] = useState<SampleRangeSettings>({
+    degree: 15,
+    percent: 4,
+    pixel: 16,
+    size: 'L',
+  });
+  const [diffMode, setDiffMode] = useState<DiffDisplayMode>('heatmap');
+  const [amplificationPercent, setAmplificationPercent] = useState(200);
+  const [diffOpacityPercent, setDiffOpacityPercent] = useState(85);
+  const [overlayOpacityPercent, setOverlayOpacityPercent] = useState(50);
 
   const primaryImage = leftImage ?? rightImage;
 
@@ -128,6 +149,53 @@ export function App() {
     setIsPixelLocked(false);
   }, []);
 
+  const computedDiff = useMemo(() => {
+    if (!leftImage || !rightImage) return null;
+    const buffer = computePixelDiff(
+      { width: leftImage.width, height: leftImage.height, data: leftImage.imageData.data },
+      { width: rightImage.width, height: rightImage.height, data: rightImage.imageData.data },
+      {
+        thresholdPercent: sampleRange.percent,
+        amplificationPercent,
+        opacityPercent: 100,
+        mode: diffMode,
+        sampleRadiusPx: sampleRange.pixel,
+      },
+    );
+    return {
+      stats: buffer.stats,
+      canvas: diffBufferToCanvas(buffer),
+    };
+  }, [amplificationPercent, diffMode, leftImage, rightImage, sampleRange.percent, sampleRange.pixel]);
+
+  const pixelSample = useMemo(() => {
+    if (!cursorCoord || (!leftImage && !rightImage)) return null;
+    return samplePixelPair(
+      leftImage
+        ? { width: leftImage.width, height: leftImage.height, data: leftImage.imageData.data }
+        : null,
+      rightImage
+        ? { width: rightImage.width, height: rightImage.height, data: rightImage.imageData.data }
+        : null,
+      cursorCoord.x,
+      cursorCoord.y,
+      sampleRange.pixel,
+    );
+  }, [cursorCoord, leftImage, rightImage, sampleRange.pixel]);
+
+  const handleExportDiffPng = useCallback(() => {
+    if (!computedDiff) return;
+    computedDiff.canvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `seamly-diff-${Date.now()}.png`;
+      link.click();
+      URL.revokeObjectURL(url);
+    }, 'image/png');
+  }, [computedDiff]);
+
   const shortcutHandlers = useMemo(
     () => ({
       onToggleDividerTheme: () => setDividerTheme((t) => (t === 'white' ? 'black' : 'white')),
@@ -187,9 +255,9 @@ export function App() {
         transform,
         mode,
         splitRatio,
-        overlayOpacity: 0.5,
-        diffCanvas: null,
-        diffOpacity: 0.85,
+        overlayOpacity: overlayOpacityPercent / 100,
+        diffCanvas: computedDiff?.canvas ?? null,
+        diffOpacity: diffOpacityPercent / 100,
         showPoseOverlay,
         poseLeft: null,
         poseRight: null,
@@ -202,7 +270,17 @@ export function App() {
     const observer = new ResizeObserver(render);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [leftImage, rightImage, mode, showPoseOverlay, splitRatio, transform]);
+  }, [
+    computedDiff,
+    diffOpacityPercent,
+    leftImage,
+    mode,
+    overlayOpacityPercent,
+    rightImage,
+    showPoseOverlay,
+    splitRatio,
+    transform,
+  ]);
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-canvas text-text-primary">
@@ -265,6 +343,7 @@ export function App() {
           onPointerUpViewport={viewportInteraction.handlePointerUp}
           onPointerLeaveViewport={viewportInteraction.handlePointerLeave}
           onWheelViewport={viewportInteraction.handleWheel}
+          overlayHud={<PixelInspectorHud sample={pixelSample} isLocked={isPixelLocked} />}
         />
 
         <RightSidebar
@@ -275,16 +354,39 @@ export function App() {
           onToggleCollapse={() => setIsSidebarCollapsed((v) => !v)}
           onSearchQueryChange={setSearchQuery}
         >
-          <div className="space-y-3 rounded-xl border border-border-subtle bg-surface p-4 text-xs text-text-secondary">
-            <p>
-              Inspector controls for <span className="font-medium text-text-primary">{activeTab}</span>.
-            </p>
-            {cursorCoord && (
-              <p className="tabular-nums text-text-muted">
-                Cursor: ({cursorCoord.x}, {cursorCoord.y}) {isPixelLocked ? '• Locked' : ''}
-              </p>
-            )}
-          </div>
+          {activeTab === 'sample-range' && (
+            <SampleRangePanel
+              settings={sampleRange}
+              diffStats={computedDiff?.stats ?? null}
+              searchQuery={searchQuery}
+              onChange={setSampleRange}
+            />
+          )}
+          {activeTab === 'pro-mode' && (
+            <ProModePanel
+              diffMode={diffMode}
+              amplificationPercent={amplificationPercent}
+              diffOpacityPercent={diffOpacityPercent}
+              overlayOpacityPercent={overlayOpacityPercent}
+              dividerTheme={dividerTheme}
+              pixelSample={pixelSample}
+              isPixelLocked={isPixelLocked}
+              canExportDiff={Boolean(computedDiff)}
+              searchQuery={searchQuery}
+              onDiffModeChange={setDiffMode}
+              onAmplificationChange={setAmplificationPercent}
+              onDiffOpacityChange={setDiffOpacityPercent}
+              onOverlayOpacityChange={setOverlayOpacityPercent}
+              onDividerThemeChange={setDividerTheme}
+              onTogglePixelLock={() => setIsPixelLocked((v) => !v)}
+              onExportDiffPng={handleExportDiffPng}
+            />
+          )}
+          {activeTab === 'body-parts' && (
+            <div className="rounded-xl border border-border-subtle bg-surface p-4 text-xs text-text-secondary">
+              Body-part pose classification module loading in next step.
+            </div>
+          )}
         </RightSidebar>
       </div>
 

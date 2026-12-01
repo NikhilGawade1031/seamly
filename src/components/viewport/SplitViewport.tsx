@@ -21,6 +21,7 @@ export interface SplitViewportProps {
   onPointerUpViewport: (e: React.PointerEvent<HTMLDivElement>) => void;
   onPointerLeaveViewport: () => void;
   onWheelViewport: (e: React.WheelEvent<HTMLDivElement>) => void;
+  overlayHud?: React.ReactNode;
 }
 
 interface EmptySlotCardProps {
@@ -82,6 +83,7 @@ export function SplitViewport({
   onPointerUpViewport,
   onPointerLeaveViewport,
   onWheelViewport,
+  overlayHud,
 }: SplitViewportProps) {
   const leftInputRef = useRef<HTMLInputElement | null>(null);
   const rightInputRef = useRef<HTMLInputElement | null>(null);
@@ -215,6 +217,8 @@ export function SplitViewport({
         ref={canvasRef}
         className="pointer-events-none absolute inset-0 size-full"
       />
+
+      {overlayHud}
 
       {/* Empty state upload prompts aligned to left/right halves */}
       {!leftImage && (
