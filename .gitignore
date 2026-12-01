@@ -27,4 +27,5 @@ Thumbs.db
 coverage
 .vitest
 
-# Copied runtime wasm assets (synced via postinstall/script or kept clean)
+# Copied runtime wasm assets (synced via postinstall/script)
+public/mediapipe/wasm/

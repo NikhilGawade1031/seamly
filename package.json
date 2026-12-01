@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "sync:mediapipe": "node scripts/sync-mediapipe-wasm.mjs"
+    "sync:mediapipe": "node scripts/sync-mediapipe-wasm.mjs",
+    "postinstall": "node scripts/sync-mediapipe-wasm.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.0.0",
