@@ -84,6 +84,10 @@ export function App() {
 
   const [leftTransform, setLeftTransform] = useState<ViewportTransform>({ zoom: 1, panX: 0, panY: 0 });
   const [rightTransform, setRightTransform] = useState<ViewportTransform>({ zoom: 1, panX: 0, panY: 0 });
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
+    width: 1200,
+    height: 800,
+  });
 
   const [activeTab, setActiveTab] = useState<SidebarTabId>('body-parts');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -131,17 +135,79 @@ export function App() {
     return null;
   }, [isAutoAligned, leftImage, primaryImage, rightImage]);
 
-  const switchMode = useCallback((nextMode: ComparisonMode) => {
-    setMode(nextMode);
-    setModeToastLabel(MODE_LABELS[nextMode]);
-    if (modeToastTimerRef.current !== null) {
-      window.clearTimeout(modeToastTimerRef.current);
-    }
-    modeToastTimerRef.current = window.setTimeout(() => {
-      setModeToastLabel(null);
-      modeToastTimerRef.current = null;
-    }, 1000);
-  }, []);
+  const computeModeFitTransform = useCallback(
+    (
+      width: number,
+      height: number,
+      viewportWidth: number,
+      viewportHeight: number,
+      targetMode: ComparisonMode,
+    ): ViewportTransform => {
+      const availW = targetMode === 'side-by-side' ? Math.max(160, viewportWidth * 0.5) : viewportWidth;
+      const base = computeFitTransform(width, height, { width: availW, height: viewportHeight }, 0);
+      if (targetMode === 'side-by-side') {
+        return {
+          zoom: base.zoom,
+          panX: (viewportWidth - width * base.zoom) / 2,
+          panY: base.panY,
+        };
+      }
+      return base;
+    },
+    [],
+  );
+
+  const currentModeFitTransform = useMemo(() => {
+    if (!referenceDimensions) return null;
+    return computeModeFitTransform(
+      referenceDimensions.width,
+      referenceDimensions.height,
+      viewportSize.width,
+      viewportSize.height,
+      mode,
+    );
+  }, [computeModeFitTransform, mode, referenceDimensions, viewportSize.height, viewportSize.width]);
+
+  const minZoom = currentModeFitTransform?.zoom ?? 0.05;
+
+  const switchMode = useCallback(
+    (nextMode: ComparisonMode) => {
+      setMode(nextMode);
+      setModeToastLabel(MODE_LABELS[nextMode]);
+      if (modeToastTimerRef.current !== null) {
+        window.clearTimeout(modeToastTimerRef.current);
+      }
+      modeToastTimerRef.current = window.setTimeout(() => {
+        setModeToastLabel(null);
+        modeToastTimerRef.current = null;
+      }, 1000);
+
+      if (referenceDimensions) {
+        const nextFit = computeModeFitTransform(
+          referenceDimensions.width,
+          referenceDimensions.height,
+          viewportSize.width,
+          viewportSize.height,
+          nextMode,
+        );
+        const wasAtFit =
+          currentModeFitTransform !== null &&
+          Math.abs(leftTransform.zoom - currentModeFitTransform.zoom) < 0.02;
+        if (wasAtFit || leftTransform.zoom < nextFit.zoom) {
+          setLeftTransform(nextFit);
+          setRightTransform(nextFit);
+        }
+      }
+    },
+    [
+      computeModeFitTransform,
+      currentModeFitTransform,
+      leftTransform.zoom,
+      referenceDimensions,
+      viewportSize.height,
+      viewportSize.width,
+    ],
+  );
 
   useEffect(() => {
     return () => {
@@ -222,28 +288,6 @@ export function App() {
     [cancelAnimation, leftTransform, rightTransform, syncZoom],
   );
 
-  const computeModeFitTransform = useCallback(
-    (
-      width: number,
-      height: number,
-      viewportWidth: number,
-      viewportHeight: number,
-      targetMode: ComparisonMode,
-    ): ViewportTransform => {
-      const availW = targetMode === 'side-by-side' ? Math.max(160, viewportWidth * 0.5) : viewportWidth;
-      const base = computeFitTransform(width, height, { width: availW, height: viewportHeight }, 0);
-      if (targetMode === 'side-by-side') {
-        return {
-          zoom: base.zoom,
-          panX: (viewportWidth - width * base.zoom) / 2,
-          panY: base.panY,
-        };
-      }
-      return base;
-    },
-    [],
-  );
-
   const fitToViewportImmediate = useCallback(
     (
       imgA: LoadedImageAsset | null,
@@ -308,6 +352,8 @@ export function App() {
     syncZoom,
     mode,
     splitRatio,
+    minZoom,
+    fitTransform: currentModeFitTransform,
     isPixelLocked,
     rightInsetPx: isSidebarOpen ? 384 : 0,
     onLeftTransformChange: (t) => {
@@ -527,18 +573,31 @@ export function App() {
         referenceDimensions.height,
         { width: paneW, height: rect.height },
       );
+      const targetZoom = Math.max(minZoom, framed.zoom);
+      if (targetZoom <= minZoom + 1e-4 && currentModeFitTransform) {
+        animateTransformsTo(currentModeFitTransform);
+        return;
+      }
+
+      const centerImgX = bounds.centerX * referenceDimensions.width;
+      const centerImgY = bounds.centerY * referenceDimensions.height;
+      const panY = rect.height / 2 - centerImgY * targetZoom;
+
       if (mode === 'side-by-side') {
-        const centerImgX = bounds.centerX * referenceDimensions.width;
         animateTransformsTo({
-          zoom: framed.zoom,
-          panX: rect.width / 2 - centerImgX * framed.zoom,
-          panY: framed.panY,
+          zoom: targetZoom,
+          panX: rect.width / 2 - centerImgX * targetZoom,
+          panY,
         });
       } else {
-        animateTransformsTo(framed);
+        animateTransformsTo({
+          zoom: targetZoom,
+          panX: rect.width / 2 - centerImgX * targetZoom,
+          panY,
+        });
       }
     },
-    [animateTransformsTo, mode, referenceDimensions],
+    [animateTransformsTo, currentModeFitTransform, minZoom, mode, referenceDimensions],
   );
 
   const handleSelectBodyPart = useCallback(
@@ -549,7 +608,7 @@ export function App() {
       if (!container || !referenceDimensions) return;
       const rect = container.getBoundingClientRect();
 
-      if (!partId) {
+      if (!partId || partId === 'full_body') {
         animateTransformsTo(
           computeModeFitTransform(
             referenceDimensions.width,
@@ -734,6 +793,11 @@ export function App() {
 
     const render = () => {
       const rect = container.getBoundingClientRect();
+      setViewportSize((prev) =>
+        Math.abs(prev.width - rect.width) < 1 && Math.abs(prev.height - rect.height) < 1
+          ? prev
+          : { width: rect.width, height: rect.height },
+      );
       const dpr = window.devicePixelRatio || 1;
       const targetW = Math.max(1, Math.round(rect.width * dpr));
       const targetH = Math.max(1, Math.round(rect.height * dpr));

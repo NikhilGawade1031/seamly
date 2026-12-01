@@ -15,6 +15,8 @@ export interface UseViewportInteractionOptions {
   syncZoom: boolean;
   mode: ComparisonMode;
   splitRatio: number;
+  minZoom: number;
+  fitTransform: ViewportTransform | null;
   isPixelLocked: boolean;
   rightInsetPx: number;
   onLeftTransformChange: (next: ViewportTransform) => void;
@@ -34,6 +36,8 @@ export function useViewportInteraction({
   syncZoom,
   mode,
   splitRatio,
+  minZoom,
+  fitTransform,
   isPixelLocked,
   rightInsetPx,
   onLeftTransformChange,
@@ -190,27 +194,34 @@ export function useViewportInteraction({
       const sensitivity = e.ctrlKey ? 0.01 : 0.0018;
       const factor = Math.exp(-e.deltaY * sensitivity);
 
+      const applyClampedZoom = (current: ViewportTransform) => {
+        const next = zoomAtPoint(current, current.zoom * factor, anchorX, anchorY, minZoom);
+        if (fitTransform && next.zoom <= minZoom + 1e-4 && factor < 1) {
+          return fitTransform;
+        }
+        return next;
+      };
+
       if (syncZoom) {
-        const next = zoomAtPoint(leftTransform, leftTransform.zoom * factor, anchorX, anchorY);
+        const next = applyClampedZoom(leftTransform);
         onLeftTransformChange(next);
         onRightTransformChange(next);
       } else if (resolveActiveSlot(e.clientX) === 'left') {
-        onLeftTransformChange(zoomAtPoint(leftTransform, leftTransform.zoom * factor, anchorX, anchorY));
+        onLeftTransformChange(applyClampedZoom(leftTransform));
       } else {
-        onRightTransformChange(
-          zoomAtPoint(rightTransform, rightTransform.zoom * factor, anchorX, anchorY),
-        );
+        onRightTransformChange(applyClampedZoom(rightTransform));
       }
     },
     [
       containerRef,
+      fitTransform,
       leftTransform,
+      minZoom,
       mode,
       onLeftTransformChange,
       onRightTransformChange,
       resolveActiveSlot,
       rightTransform,
-      splitRatio,
       syncZoom,
     ],
   );
@@ -226,15 +237,20 @@ export function useViewportInteraction({
         leftTransform.zoom * factor,
         visibleCenterX,
         rect.height / 2,
+        minZoom,
       );
-      onLeftTransformChange(next);
+      const finalTransform =
+        fitTransform && next.zoom <= minZoom + 1e-4 && factor < 1 ? fitTransform : next;
+      onLeftTransformChange(finalTransform);
       if (syncZoom) {
-        onRightTransformChange(next);
+        onRightTransformChange(finalTransform);
       }
     },
     [
       containerRef,
+      fitTransform,
       leftTransform,
+      minZoom,
       onLeftTransformChange,
       onRightTransformChange,
       rightInsetPx,
@@ -248,7 +264,7 @@ export function useViewportInteraction({
       if (!container) return;
       const rect = container.getBoundingClientRect();
       const visibleCenterX = (rect.width - rightInsetPx) / 2;
-      const next = zoomAtPoint(leftTransform, targetZoom, visibleCenterX, rect.height / 2);
+      const next = zoomAtPoint(leftTransform, targetZoom, visibleCenterX, rect.height / 2, minZoom);
       onLeftTransformChange(next);
       if (syncZoom) {
         onRightTransformChange(next);
@@ -257,6 +273,7 @@ export function useViewportInteraction({
     [
       containerRef,
       leftTransform,
+      minZoom,
       onLeftTransformChange,
       onRightTransformChange,
       rightInsetPx,

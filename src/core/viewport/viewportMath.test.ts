@@ -47,9 +47,10 @@ describe('viewportMath', () => {
     expect(afterImg.y).toBeCloseTo(beforeImg.y, 5);
   });
 
-  it('clamps zoom to MIN_ZOOM and MAX_ZOOM', () => {
+  it('clamps zoom to MIN_ZOOM, custom minZoom, and MAX_ZOOM', () => {
     const t = { zoom: 1, panX: 0, panY: 0 };
     expect(zoomAtPoint(t, 0.001, 0, 0).zoom).toBe(MIN_ZOOM);
+    expect(zoomAtPoint(t, 0.2, 0, 0, 0.5).zoom).toBe(0.5);
     expect(zoomAtPoint(t, 999, 0, 0).zoom).toBe(MAX_ZOOM);
   });
 

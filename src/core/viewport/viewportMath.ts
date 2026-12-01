@@ -73,15 +73,17 @@ export function computeActualSizeTransform(
 
 /**
  * Zooms the viewport around a specific screen-space anchor point (such as the cursor)
- * so the image pixel under that anchor remains stationary.
+ * so the image pixel under that anchor remains stationary, clamped to [minZoom, MAX_ZOOM].
  */
 export function zoomAtPoint(
   current: ViewportTransform,
   nextZoomRaw: number,
   anchorScreenX: number,
   anchorScreenY: number,
+  minZoom = MIN_ZOOM,
 ): ViewportTransform {
-  const nextZoom = clamp(nextZoomRaw, MIN_ZOOM, MAX_ZOOM);
+  const effectiveMin = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, minZoom));
+  const nextZoom = clamp(nextZoomRaw, effectiveMin, MAX_ZOOM);
   if (nextZoom === current.zoom) return current;
 
   const imageX = (anchorScreenX - current.panX) / current.zoom;
