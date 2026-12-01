@@ -5,8 +5,8 @@ export interface KeyboardShortcutHandlers {
   onToggleDividerTheme: () => void;
   onSetMode: (mode: ComparisonMode) => void;
   onCycleMode: () => void;
-  onTogglePoseOverlay: () => void;
   onToggleSidebar: () => void;
+  onToggleSyncZoom: () => void;
   onTogglePixelLock: () => void;
   onCenterSplit: () => void;
   onNudgeSplit: (delta: number) => void;
@@ -25,21 +25,21 @@ export interface ShortcutDefinition {
 }
 
 export const KEYBOARD_SHORTCUTS: readonly ShortcutDefinition[] = [
+  { keys: ['Ctrl', 'B'], description: 'Toggle inspection sidebar', category: 'Inspection' },
   { keys: ['D'], description: 'Toggle divider line (White / Black)', category: 'Viewport' },
   { keys: ['C'], description: 'Center split slider to 50%', category: 'Viewport' },
   { keys: ['←', '→'], description: 'Nudge split slider (Shift for 5%)', category: 'Viewport' },
   { keys: ['+', '-'], description: 'Zoom in / Zoom out', category: 'Viewport' },
-  { keys: ['F', '0'], description: 'Fit image to viewport', category: 'Viewport' },
+  { keys: ['F', '0'], description: 'Fit image to split screen', category: 'Viewport' },
   { keys: ['Z'], description: 'Reset zoom to 100% actual pixels', category: 'Viewport' },
-  { keys: ['1'], description: 'Split view mode', category: 'Modes' },
+  { keys: ['1'], description: 'Slide split mode', category: 'Modes' },
   { keys: ['2'], description: 'Pixel Diff mode', category: 'Modes' },
-  { keys: ['3'], description: 'Overlay / Onion-skin mode', category: 'Modes' },
-  { keys: ['4'], description: 'Side-by-side dual mode', category: 'Modes' },
+  { keys: ['3'], description: 'Overlay mode', category: 'Modes' },
+  { keys: ['4'], description: 'Side-by-side mode', category: 'Modes' },
   { keys: ['V'], description: 'Cycle comparison modes', category: 'Modes' },
-  { keys: ['P'], description: 'Toggle Pose Landmarker overlay', category: 'Inspection' },
+  { keys: ['K'], description: 'Toggle Sync Zoom & Pan', category: 'Modes' },
   { keys: ['[', ']'], description: 'Previous / Next detected body part', category: 'Inspection' },
   { keys: ['L'], description: 'Lock / unlock pixel inspector coordinates', category: 'Inspection' },
-  { keys: ['S'], description: 'Collapse / expand right sidebar', category: 'Inspection' },
   { keys: ['?'], description: 'Toggle keyboard shortcuts reference', category: 'Inspection' },
 ];
 
@@ -53,18 +53,24 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * Registers global keyboard shortcuts for Seamly without interfering with form inputs or sliders.
+ * Registers global keyboard shortcuts for Seamly including Ctrl+B sidebar toggle.
  */
 export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers): void {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const lower = e.key.toLowerCase();
+
+      // Ctrl+B / Cmd+B toggles sidebar even from non-text contexts
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && lower === 'b') {
+        e.preventDefault();
+        handlers.onToggleSidebar();
+        return;
+      }
+
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isEditableTarget(e.target)) return;
 
-      const key = e.key;
-      const lower = key.toLowerCase();
-
-      if (key === '?' || (key === '/' && e.shiftKey)) {
+      if (e.key === '?' || (e.key === '/' && e.shiftKey)) {
         e.preventDefault();
         handlers.onToggleShortcutsDialog();
         return;
@@ -95,13 +101,9 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers): void {
           e.preventDefault();
           handlers.onCycleMode();
           break;
-        case 'p':
+        case 'k':
           e.preventDefault();
-          handlers.onTogglePoseOverlay();
-          break;
-        case 's':
-          e.preventDefault();
-          handlers.onToggleSidebar();
+          handlers.onToggleSyncZoom();
           break;
         case 'l':
           e.preventDefault();
@@ -139,10 +141,10 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers): void {
           handlers.onCycleBodyPart(1);
           break;
         default:
-          if (key === 'ArrowLeft') {
+          if (e.key === 'ArrowLeft') {
             e.preventDefault();
             handlers.onNudgeSplit(e.shiftKey ? -0.05 : -0.01);
-          } else if (key === 'ArrowRight') {
+          } else if (e.key === 'ArrowRight') {
             e.preventDefault();
             handlers.onNudgeSplit(e.shiftKey ? 0.05 : 0.01);
           }

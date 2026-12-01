@@ -19,6 +19,8 @@
   --color-control-badge: var(--color-control-badge);
   --color-divider-white: var(--color-divider-white);
   --color-divider-black: var(--color-divider-black);
+  --color-divider-handle-bg: var(--color-divider-handle-bg);
+  --color-divider-handle-fg: var(--color-divider-handle-fg);
   --color-chip-bg: var(--color-chip-bg);
   --color-chip-fg: var(--color-chip-fg);
   --color-status-success: var(--color-status-success);

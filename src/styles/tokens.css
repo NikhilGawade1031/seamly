@@ -22,9 +22,11 @@
   --color-control-thumb: #f4f4f6;
   --color-control-badge: #1e1e22;
 
-  /* Split Divider & Chip Tokens */
-  --color-divider-white: #ffffff;
-  --color-divider-black: #000000;
+  /* Split Divider & Chip Tokens (subtle low-glare divider) */
+  --color-divider-white: rgba(255, 255, 255, 0.36);
+  --color-divider-black: rgba(0, 0, 0, 0.55);
+  --color-divider-handle-bg: #26262a;
+  --color-divider-handle-fg: #d4d4d8;
   --color-chip-bg: #ffffff;
   --color-chip-fg: #000000;
 

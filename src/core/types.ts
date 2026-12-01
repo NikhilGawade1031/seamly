@@ -10,20 +10,31 @@ export type SidebarTabId = 'body-parts' | 'sample-range' | 'pro-mode';
 
 export type SampleSizePreset = 'XS' | 'S' | 'M' | 'L' | 'XL';
 
+export type BodyPartCategoryId = 'head_upper' | 'arms_hands' | 'legs_feet';
+
 export type BodyPartId =
   | 'full_body'
   | 'head'
+  | 'eyes'
+  | 'mouth'
   | 'torso'
   | 'left_arm'
   | 'right_arm'
+  | 'left_hand'
+  | 'right_hand'
   | 'left_leg'
-  | 'right_leg';
+  | 'right_leg'
+  | 'left_foot'
+  | 'right_foot';
 
 export interface LoadedImageAsset {
   id: ImageSlotId;
   name: string;
   width: number;
   height: number;
+  originalWidth: number;
+  originalHeight: number;
+  isAligned: boolean;
   sizeBytes: number;
   mimeType: string;
   objectUrl: string;
@@ -109,6 +120,7 @@ export interface PoseLandmarkPoint {
 
 export interface BodyPartRegion {
   id: BodyPartId;
+  category: BodyPartCategoryId;
   label: string;
   landmarkIndices: number[];
   boundingBox: BoundingBoxNormalized;
@@ -126,6 +138,7 @@ export interface PoseDetectionResult {
 
 export interface BodyPartComparison {
   id: BodyPartId;
+  category: BodyPartCategoryId;
   label: string;
   leftRegion: BodyPartRegion | null;
   rightRegion: BodyPartRegion | null;
@@ -135,8 +148,8 @@ export interface BodyPartComparison {
 }
 
 export interface SampleRangeSettings {
-  degree: number; // 0..180 angular tolerance / rotation sensitivity
-  percent: number; // 0..100 diff threshold percentage
-  pixel: number; // 0..64 pixel sample / padding radius
+  degree: number;
+  percent: number;
+  pixel: number;
   size: SampleSizePreset;
 }

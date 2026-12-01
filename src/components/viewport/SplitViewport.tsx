@@ -22,12 +22,13 @@ export interface SplitViewportProps {
   onPointerUpViewport: (e: React.PointerEvent<HTMLDivElement>) => void;
   onPointerLeaveViewport: () => void;
   onWheelViewport: (e: React.WheelEvent<HTMLDivElement>) => void;
+  onDoubleClickViewport?: (e: React.MouseEvent<HTMLDivElement>) => void;
 }
 
 /**
  * Full-bleed pure-black comparison viewport displaying two equal halves on launch,
- * crisp 1px white/black divider line, draggable handle, small Before/After white chips,
- * and icon-only "+" upload triggers with zero borders or extra canvas text.
+ * subtle low-glare divider line, smooth draggable slider handle, small Before/After
+ * white chips, and icon-only "+" upload triggers.
  */
 export function SplitViewport({
   canvasRef,
@@ -47,11 +48,12 @@ export function SplitViewport({
   onPointerUpViewport,
   onPointerLeaveViewport,
   onWheelViewport,
+  onDoubleClickViewport,
 }: SplitViewportProps) {
   const leftInputRef = useRef<HTMLInputElement | null>(null);
   const rightInputRef = useRef<HTMLInputElement | null>(null);
+  const isDraggingSliderRef = useRef(false);
   const [dragHoverSlot, setDragHoverSlot] = useState<ImageSlotId | null>(null);
-  const [isDraggingSlider, setIsDraggingSlider] = useState(false);
 
   const resolveSlotFromPointer = useCallback(
     (clientX: number): ImageSlotId => {
@@ -91,26 +93,35 @@ export function SplitViewport({
     onUploadFile(files[0], targetSlot);
   };
 
+  const updateSliderFromClientX = useCallback(
+    (clientX: number) => {
+      const container = containerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      onSplitRatioChange(pointerXToSplitRatio(clientX - rect.left, rect.width));
+    },
+    [containerRef, onSplitRatioChange],
+  );
+
   const handleSliderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
     e.preventDefault();
+    isDraggingSliderRef.current = true;
     e.currentTarget.setPointerCapture(e.pointerId);
-    setIsDraggingSlider(true);
+    updateSliderFromClientX(e.clientX);
   };
 
   const handleSliderPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDraggingSlider) return;
-    const container = containerRef.current;
-    if (!container) return;
-    const rect = container.getBoundingClientRect();
-    onSplitRatioChange(pointerXToSplitRatio(e.clientX - rect.left, rect.width));
+    if (!isDraggingSliderRef.current) return;
+    e.stopPropagation();
+    updateSliderFromClientX(e.clientX);
   };
 
   const handleSliderPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    isDraggingSliderRef.current = false;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
-    setIsDraggingSlider(false);
   };
 
   const handleSliderKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -148,6 +159,7 @@ export function SplitViewport({
       onPointerUp={onPointerUpViewport}
       onPointerLeave={onPointerLeaveViewport}
       onWheel={onWheelViewport}
+      onDoubleClick={onDoubleClickViewport}
       className={cn(
         'relative h-full w-full overflow-hidden bg-canvas select-none',
         isPanning ? 'cursor-grabbing' : leftImage || rightImage ? 'cursor-grab' : 'cursor-default',
@@ -207,7 +219,7 @@ export function SplitViewport({
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => leftInputRef.current?.click()}
               aria-label="Upload Before image"
-              className="pointer-events-auto flex size-10 items-center justify-center rounded-full bg-surface-elevated text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none"
+              className="pointer-events-auto flex size-10 items-center justify-center rounded-full bg-surface-active text-text-primary transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-none"
             >
               <Plus className="size-4" aria-hidden="true" />
             </button>
@@ -243,7 +255,7 @@ export function SplitViewport({
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => rightInputRef.current?.click()}
               aria-label="Upload After image"
-              className="pointer-events-auto flex size-10 items-center justify-center rounded-full bg-surface-elevated text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none"
+              className="pointer-events-auto flex size-10 items-center justify-center rounded-full bg-surface-active text-text-primary transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-none"
             >
               <Plus className="size-4" aria-hidden="true" />
             </button>
@@ -262,7 +274,7 @@ export function SplitViewport({
         />
       )}
 
-      {/* Crisp thin white or black divider line + draggable slider bar in Split mode */}
+      {/* Subtle thin divider line + smooth draggable slider handle in Split mode */}
       {isSplitMode && (
         <div
           role="slider"
@@ -274,23 +286,24 @@ export function SplitViewport({
           onPointerDown={handleSliderPointerDown}
           onPointerMove={handleSliderPointerMove}
           onPointerUp={handleSliderPointerUp}
+          onPointerCancel={handleSliderPointerUp}
           onKeyDown={handleSliderKeyDown}
           style={{ left: dividerPercent }}
-          className="group absolute inset-y-0 z-20 w-6 -translate-x-1/2 cursor-ew-resize touch-none focus-visible:outline-none"
+          className="group absolute inset-y-0 z-20 w-7 -translate-x-1/2 cursor-ew-resize touch-none focus-visible:outline-none"
         >
           <div
             className={cn(
-              'pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2',
+              'pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-opacity duration-150',
               isWhiteDivider ? 'bg-divider-white' : 'bg-divider-black',
             )}
           />
 
           <div
             className={cn(
-              'pointer-events-none absolute top-1/2 left-1/2 flex h-10 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full transition-transform duration-150 group-hover:scale-105',
+              'pointer-events-none absolute top-1/2 left-1/2 flex h-9 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full transition-transform duration-150 group-hover:scale-105',
               isWhiteDivider
-                ? 'bg-divider-white text-divider-black'
-                : 'bg-divider-black text-divider-white',
+                ? 'bg-surface-active text-text-primary'
+                : 'bg-divider-black text-text-primary',
             )}
           >
             <GripVertical className="size-3" aria-hidden="true" />

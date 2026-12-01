@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import type { ComparisonMode, ImageCoordinate, ViewportTransform } from '@/core/types';
+import type { ComparisonMode, ImageCoordinate, ImageSlotId, ViewportTransform } from '@/core/types';
 import {
   computeActualSizeTransform,
   computeFitTransform,
@@ -10,24 +10,34 @@ import {
 
 export interface UseViewportInteractionOptions {
   containerRef: React.RefObject<HTMLDivElement | null>;
-  transform: ViewportTransform;
+  leftTransform: ViewportTransform;
+  rightTransform: ViewportTransform;
+  syncZoom: boolean;
   mode: ComparisonMode;
+  splitRatio: number;
   isPixelLocked: boolean;
-  onTransformChange: (next: ViewportTransform) => void;
+  rightInsetPx: number;
+  onLeftTransformChange: (next: ViewportTransform) => void;
+  onRightTransformChange: (next: ViewportTransform) => void;
   onCursorImageCoordChange: (coord: ImageCoordinate | null) => void;
   onTogglePixelLock?: (coord: ImageCoordinate | null) => void;
 }
 
 /**
- * Coordinates synchronized pointer panning, cursor-anchored wheel zooming,
- * and live image-coordinate mapping across the comparison viewport.
+ * Coordinates synchronized (or independent) pointer panning, cursor-anchored wheel zooming,
+ * double-click quick zoom, and live image-coordinate mapping across the viewport.
  */
 export function useViewportInteraction({
   containerRef,
-  transform,
+  leftTransform,
+  rightTransform,
+  syncZoom,
   mode,
+  splitRatio,
   isPixelLocked,
-  onTransformChange,
+  rightInsetPx,
+  onLeftTransformChange,
+  onRightTransformChange,
   onCursorImageCoordChange,
   onTogglePixelLock,
 }: UseViewportInteractionOptions) {
@@ -35,26 +45,42 @@ export function useViewportInteraction({
   const dragStateRef = useRef<{
     active: boolean;
     moved: boolean;
+    slot: ImageSlotId;
     lastX: number;
     lastY: number;
-  }>({ active: false, moved: false, lastX: 0, lastY: 0 });
+  }>({ active: false, moved: false, slot: 'left', lastX: 0, lastY: 0 });
+
+  const resolveActiveSlot = useCallback(
+    (clientX: number): ImageSlotId => {
+      const container = containerRef.current;
+      if (!container) return 'left';
+      const rect = container.getBoundingClientRect();
+      const localX = clientX - rect.left;
+      const boundary = mode === 'side-by-side' ? rect.width * 0.5 : rect.width * splitRatio;
+      return localX < boundary ? 'left' : 'right';
+    },
+    [containerRef, mode, splitRatio],
+  );
 
   const resolveImageCoord = useCallback(
     (clientX: number, clientY: number): ImageCoordinate | null => {
       const container = containerRef.current;
       if (!container) return null;
       const rect = container.getBoundingClientRect();
-      let localX = clientX - rect.left;
+      const localX = clientX - rect.left;
       const localY = clientY - rect.top;
 
-      let effectiveTransform = transform;
+      let effectiveTransform = leftTransform;
       if (mode === 'side-by-side') {
         const isRightPane = localX >= rect.width / 2;
+        const base = isRightPane ? rightTransform : leftTransform;
         effectiveTransform = {
-          zoom: transform.zoom,
-          panX: transform.panX + (isRightPane ? rect.width * 0.25 : -rect.width * 0.25),
-          panY: transform.panY,
+          zoom: base.zoom,
+          panX: base.panX + (isRightPane ? rect.width * 0.25 : -rect.width * 0.25),
+          panY: base.panY,
         };
+      } else if (!syncZoom && resolveActiveSlot(clientX) === 'right') {
+        effectiveTransform = rightTransform;
       }
 
       const raw = screenToImage(localX, localY, effectiveTransform);
@@ -63,20 +89,24 @@ export function useViewportInteraction({
         y: Math.floor(raw.y),
       };
     },
-    [containerRef, mode, transform],
+    [containerRef, leftTransform, mode, resolveActiveSlot, rightTransform, syncZoom],
   );
 
-  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 && e.button !== 1) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragStateRef.current = {
-      active: true,
-      moved: false,
-      lastX: e.clientX,
-      lastY: e.clientY,
-    };
-    setIsPanning(true);
-  }, []);
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 && e.button !== 1) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragStateRef.current = {
+        active: true,
+        moved: false,
+        slot: resolveActiveSlot(e.clientX),
+        lastX: e.clientX,
+        lastY: e.clientY,
+      };
+      setIsPanning(true);
+    },
+    [resolveActiveSlot],
+  );
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -88,7 +118,16 @@ export function useViewportInteraction({
         }
         dragStateRef.current.lastX = e.clientX;
         dragStateRef.current.lastY = e.clientY;
-        onTransformChange(panByDelta(transform, dx, dy));
+
+        if (syncZoom) {
+          const next = panByDelta(leftTransform, dx, dy);
+          onLeftTransformChange(next);
+          onRightTransformChange(next);
+        } else if (dragStateRef.current.slot === 'left') {
+          onLeftTransformChange(panByDelta(leftTransform, dx, dy));
+        } else {
+          onRightTransformChange(panByDelta(rightTransform, dx, dy));
+        }
         return;
       }
 
@@ -96,7 +135,16 @@ export function useViewportInteraction({
         onCursorImageCoordChange(resolveImageCoord(e.clientX, e.clientY));
       }
     },
-    [isPixelLocked, onCursorImageCoordChange, onTransformChange, resolveImageCoord, transform],
+    [
+      isPixelLocked,
+      leftTransform,
+      onCursorImageCoordChange,
+      onLeftTransformChange,
+      onRightTransformChange,
+      resolveImageCoord,
+      rightTransform,
+      syncZoom,
+    ],
   );
 
   const handlePointerUp = useCallback(
@@ -133,9 +181,28 @@ export function useViewportInteraction({
 
       const sensitivity = e.ctrlKey ? 0.01 : 0.0018;
       const factor = Math.exp(-e.deltaY * sensitivity);
-      onTransformChange(zoomAtPoint(transform, transform.zoom * factor, anchorX, anchorY));
+
+      if (syncZoom) {
+        const next = zoomAtPoint(leftTransform, leftTransform.zoom * factor, anchorX, anchorY);
+        onLeftTransformChange(next);
+        onRightTransformChange(next);
+      } else if (resolveActiveSlot(e.clientX) === 'left') {
+        onLeftTransformChange(zoomAtPoint(leftTransform, leftTransform.zoom * factor, anchorX, anchorY));
+      } else {
+        onRightTransformChange(
+          zoomAtPoint(rightTransform, rightTransform.zoom * factor, anchorX, anchorY),
+        );
+      }
     },
-    [containerRef, onTransformChange, transform],
+    [
+      containerRef,
+      leftTransform,
+      onLeftTransformChange,
+      onRightTransformChange,
+      resolveActiveSlot,
+      rightTransform,
+      syncZoom,
+    ],
   );
 
   const zoomByFactor = useCallback(
@@ -143,11 +210,48 @@ export function useViewportInteraction({
       const container = containerRef.current;
       if (!container) return;
       const rect = container.getBoundingClientRect();
-      onTransformChange(
-        zoomAtPoint(transform, transform.zoom * factor, rect.width / 2, rect.height / 2),
+      const visibleCenterX = (rect.width - rightInsetPx) / 2;
+      const next = zoomAtPoint(
+        leftTransform,
+        leftTransform.zoom * factor,
+        visibleCenterX,
+        rect.height / 2,
       );
+      onLeftTransformChange(next);
+      if (syncZoom) {
+        onRightTransformChange(next);
+      }
     },
-    [containerRef, onTransformChange, transform],
+    [
+      containerRef,
+      leftTransform,
+      onLeftTransformChange,
+      onRightTransformChange,
+      rightInsetPx,
+      syncZoom,
+    ],
+  );
+
+  const zoomToLevel = useCallback(
+    (targetZoom: number) => {
+      const container = containerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const visibleCenterX = (rect.width - rightInsetPx) / 2;
+      const next = zoomAtPoint(leftTransform, targetZoom, visibleCenterX, rect.height / 2);
+      onLeftTransformChange(next);
+      if (syncZoom) {
+        onRightTransformChange(next);
+      }
+    },
+    [
+      containerRef,
+      leftTransform,
+      onLeftTransformChange,
+      onRightTransformChange,
+      rightInsetPx,
+      syncZoom,
+    ],
   );
 
   const zoomToActual = useCallback(
@@ -155,14 +259,14 @@ export function useViewportInteraction({
       const container = containerRef.current;
       if (!container) return;
       const rect = container.getBoundingClientRect();
-      onTransformChange(
-        computeActualSizeTransform(imageWidth, imageHeight, {
-          width: rect.width,
-          height: rect.height,
-        }),
-      );
+      const next = computeActualSizeTransform(imageWidth, imageHeight, {
+        width: Math.max(200, rect.width - rightInsetPx),
+        height: rect.height,
+      });
+      onLeftTransformChange(next);
+      onRightTransformChange(next);
     },
-    [containerRef, onTransformChange],
+    [containerRef, onLeftTransformChange, onRightTransformChange, rightInsetPx],
   );
 
   const zoomToFit = useCallback(
@@ -170,14 +274,14 @@ export function useViewportInteraction({
       const container = containerRef.current;
       if (!container) return;
       const rect = container.getBoundingClientRect();
-      onTransformChange(
-        computeFitTransform(imageWidth, imageHeight, {
-          width: rect.width,
-          height: rect.height,
-        }),
-      );
+      const next = computeFitTransform(imageWidth, imageHeight, {
+        width: Math.max(200, rect.width - rightInsetPx),
+        height: rect.height,
+      });
+      onLeftTransformChange(next);
+      onRightTransformChange(next);
     },
-    [containerRef, onTransformChange],
+    [containerRef, onLeftTransformChange, onRightTransformChange, rightInsetPx],
   );
 
   return {
@@ -188,6 +292,7 @@ export function useViewportInteraction({
     handlePointerLeave,
     handleWheel,
     zoomByFactor,
+    zoomToLevel,
     zoomToActual,
     zoomToFit,
   };

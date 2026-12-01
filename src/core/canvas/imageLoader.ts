@@ -56,6 +56,9 @@ export async function loadImageAssetFromFile(
       name: file.name,
       width: bitmap.width,
       height: bitmap.height,
+      originalWidth: bitmap.width,
+      originalHeight: bitmap.height,
+      isAligned: false,
       sizeBytes: file.size,
       mimeType: file.type || 'image/unknown',
       objectUrl,
@@ -69,12 +72,57 @@ export async function loadImageAssetFromFile(
 }
 
 /**
+ * Resamples an image asset onto a target canvas size (fitted proportionally centered)
+ * so mismatched Before/After resolutions align accurately in split-screen and diff modes.
+ */
+export async function alignImageAssetToDimensions(
+  asset: LoadedImageAsset,
+  targetWidth: number,
+  targetHeight: number,
+): Promise<LoadedImageAsset> {
+  if (asset.width === targetWidth && asset.height === targetHeight) {
+    return asset;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    throw new Error('Unable to acquire 2D canvas context for image alignment.');
+  }
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  const scale = Math.min(targetWidth / asset.width, targetHeight / asset.height);
+  const drawW = asset.width * scale;
+  const drawH = asset.height * scale;
+  const offsetX = (targetWidth - drawW) / 2;
+  const offsetY = (targetHeight - drawH) / 2;
+
+  ctx.drawImage(asset.bitmap, offsetX, offsetY, drawW, drawH);
+  const imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
+  const alignedBitmap = await createImageBitmap(canvas);
+
+  return {
+    ...asset,
+    width: targetWidth,
+    height: targetHeight,
+    isAligned: true,
+    bitmap: alignedBitmap,
+    imageData,
+  };
+}
+
+/**
  * Crops a normalized bounding box from an image asset into a thumbnail data URL.
  */
 export function extractRegionPreviewDataUrl(
   asset: LoadedImageAsset,
   bounds: BoundingBoxNormalized,
-  maxThumbSize = 180,
+  maxThumbSize = 220,
 ): string {
   const sx = Math.max(0, Math.floor(bounds.minX * asset.width));
   const sy = Math.max(0, Math.floor(bounds.minY * asset.height));

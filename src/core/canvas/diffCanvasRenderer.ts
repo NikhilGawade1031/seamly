@@ -23,6 +23,7 @@ export interface RenderSceneParams {
   leftImage: LoadedImageAsset | null;
   rightImage: LoadedImageAsset | null;
   transform: ViewportTransform;
+  rightTransform?: ViewportTransform;
   mode: ComparisonMode;
   splitRatio: number;
   overlayOpacity: number;
@@ -176,6 +177,7 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     leftImage,
     rightImage,
     transform,
+    rightTransform,
     mode,
     splitRatio,
     overlayOpacity,
@@ -187,6 +189,8 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     activeBodyPart,
     palette,
   } = params;
+
+  const activeRightTransform = rightTransform ?? transform;
 
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -214,9 +218,9 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     ctx.rect(splitX, 0, Math.max(0, viewportWidth - splitX), viewportHeight);
     ctx.clip();
     if (rightImage) {
-      drawBitmapWithTransform(ctx, rightImage.bitmap, transform);
+      drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform);
       if (showPoseOverlay && poseRight) {
-        drawPoseOverlay(ctx, poseRight, rightImage, transform, palette.poseB, palette.poseActive, activeBodyPart, 'right');
+        drawPoseOverlay(ctx, poseRight, rightImage, activeRightTransform, palette.poseB, palette.poseActive, activeBodyPart, 'right');
       }
     }
     ctx.restore();
@@ -224,7 +228,7 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     if (leftImage) {
       drawBitmapWithTransform(ctx, leftImage.bitmap, transform, 1);
     } else if (rightImage) {
-      drawBitmapWithTransform(ctx, rightImage.bitmap, transform, 1);
+      drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, 1);
     }
 
     if (diffCanvas) {
@@ -235,20 +239,20 @@ export function renderComparisonScene(params: RenderSceneParams): void {
       drawPoseOverlay(ctx, poseLeft, leftImage, transform, palette.poseA, palette.poseActive, activeBodyPart, 'left');
     }
     if (showPoseOverlay && rightImage && poseRight) {
-      drawPoseOverlay(ctx, poseRight, rightImage, transform, palette.poseB, palette.poseActive, activeBodyPart, 'right');
+      drawPoseOverlay(ctx, poseRight, rightImage, activeRightTransform, palette.poseB, palette.poseActive, activeBodyPart, 'right');
     }
   } else if (mode === 'overlay') {
     if (leftImage) {
       drawBitmapWithTransform(ctx, leftImage.bitmap, transform, 1);
     }
     if (rightImage) {
-      drawBitmapWithTransform(ctx, rightImage.bitmap, transform, overlayOpacity);
+      drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, overlayOpacity);
     }
     if (showPoseOverlay && leftImage && poseLeft) {
       drawPoseOverlay(ctx, poseLeft, leftImage, transform, palette.poseA, palette.poseActive, activeBodyPart, 'left');
     }
     if (showPoseOverlay && rightImage && poseRight) {
-      drawPoseOverlay(ctx, poseRight, rightImage, transform, palette.poseB, palette.poseActive, activeBodyPart, 'right');
+      drawPoseOverlay(ctx, poseRight, rightImage, activeRightTransform, palette.poseB, palette.poseActive, activeBodyPart, 'right');
     }
   } else if (mode === 'side-by-side') {
     const halfWidth = Math.floor(viewportWidth / 2);
@@ -258,9 +262,9 @@ export function renderComparisonScene(params: RenderSceneParams): void {
       panY: transform.panY,
     };
     const halfTransformRight: ViewportTransform = {
-      zoom: transform.zoom,
-      panX: transform.panX + viewportWidth * 0.25,
-      panY: transform.panY,
+      zoom: activeRightTransform.zoom,
+      panX: activeRightTransform.panX + viewportWidth * 0.25,
+      panY: activeRightTransform.panY,
     };
 
     // Left pane
