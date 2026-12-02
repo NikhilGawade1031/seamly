@@ -79,7 +79,7 @@ export function CapsuleSlider({
   };
 
   return (
-    <div className="grid grid-cols-[68px_72px_1fr] items-center gap-2.5 py-1">
+    <div className="grid grid-cols-[58px_66px_1fr] items-center gap-2 py-1 sm:grid-cols-[68px_72px_1fr] sm:gap-2.5">
       <span className="truncate text-sm font-normal text-text-secondary">{label}</span>
 
       <label className="flex h-8 items-center justify-between rounded-lg bg-control-badge px-2.5 text-sm">

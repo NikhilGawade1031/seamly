@@ -115,6 +115,8 @@ export function App() {
   const [activeBodyPart, setActiveBodyPart] = useState<BodyPartId | null>(null);
   const [activeSampleRegionId, setActiveSampleRegionId] = useState<string | null>(null);
 
+  const isMobileViewport = viewportSize.width < 640;
+  const isStackedSide = isMobileViewport && viewportSize.height > viewportSize.width;
   const primaryImage = leftImage ?? rightImage;
   const hasResolutionMismatch = Boolean(
     leftImage &&
@@ -143,6 +145,20 @@ export function App() {
       viewportHeight: number,
       targetMode: ComparisonMode,
     ): ViewportTransform => {
+      const stacked =
+        targetMode === 'side-by-side' &&
+        viewportWidth < 640 &&
+        viewportHeight > viewportWidth;
+      if (stacked) {
+        const availH = Math.max(160, viewportHeight * 0.5);
+        const base = computeFitTransform(width, height, { width: viewportWidth, height: availH }, 0);
+        return {
+          zoom: base.zoom,
+          panX: base.panX,
+          panY: (viewportHeight - height * base.zoom) / 2,
+        };
+      }
+
       const availW = targetMode === 'side-by-side' ? Math.max(160, viewportWidth * 0.5) : viewportWidth;
       const base = computeFitTransform(width, height, { width: availW, height: viewportHeight }, 0);
       if (targetMode === 'side-by-side') {
@@ -351,11 +367,12 @@ export function App() {
     rightTransform,
     syncZoom,
     mode,
+    isStackedSide,
     splitRatio,
     minZoom,
     fitTransform: currentModeFitTransform,
     isPixelLocked,
-    rightInsetPx: isSidebarOpen ? 384 : 0,
+    rightInsetPx: isSidebarOpen && !isMobileViewport ? 384 : 0,
     onLeftTransformChange: (t) => {
       cancelAnimation();
       setLeftTransform(t);
@@ -566,12 +583,13 @@ export function App() {
       const container = viewportContainerRef.current;
       if (!container || !referenceDimensions) return;
       const rect = container.getBoundingClientRect();
-      const paneW = mode === 'side-by-side' ? rect.width * 0.5 : rect.width;
+      const paneW = mode === 'side-by-side' && !isStackedSide ? rect.width * 0.5 : rect.width;
+      const paneH = mode === 'side-by-side' && isStackedSide ? rect.height * 0.5 : rect.height;
       const framed = frameNormalizedBounds(
         bounds,
         referenceDimensions.width,
         referenceDimensions.height,
-        { width: paneW, height: rect.height },
+        { width: paneW, height: paneH },
       );
       const targetZoom = Math.max(minZoom, framed.zoom);
       if (targetZoom <= minZoom + 1e-4 && currentModeFitTransform) {
@@ -581,23 +599,13 @@ export function App() {
 
       const centerImgX = bounds.centerX * referenceDimensions.width;
       const centerImgY = bounds.centerY * referenceDimensions.height;
-      const panY = rect.height / 2 - centerImgY * targetZoom;
-
-      if (mode === 'side-by-side') {
-        animateTransformsTo({
-          zoom: targetZoom,
-          panX: rect.width / 2 - centerImgX * targetZoom,
-          panY,
-        });
-      } else {
-        animateTransformsTo({
-          zoom: targetZoom,
-          panX: rect.width / 2 - centerImgX * targetZoom,
-          panY,
-        });
-      }
+      animateTransformsTo({
+        zoom: targetZoom,
+        panX: rect.width / 2 - centerImgX * targetZoom,
+        panY: rect.height / 2 - centerImgY * targetZoom,
+      });
     },
-    [animateTransformsTo, currentModeFitTransform, minZoom, mode, referenceDimensions],
+    [animateTransformsTo, currentModeFitTransform, isStackedSide, minZoom, mode, referenceDimensions],
   );
 
   const handleSelectBodyPart = useCallback(
@@ -678,18 +686,22 @@ export function App() {
       const isNearFit = Math.abs(leftTransform.zoom - fit.zoom) < 0.08;
       if (isNearFit) {
         let anchorX = e.clientX - rect.left;
+        let anchorY = e.clientY - rect.top;
         if (mode === 'side-by-side') {
-          const splitX = rect.width * 0.5;
-          const isRightPane = anchorX >= splitX;
-          anchorX -= isRightPane ? rect.width * 0.25 : -rect.width * 0.25;
+          if (isStackedSide) {
+            const isBottomPane = anchorY >= rect.height * 0.5;
+            anchorY -= isBottomPane ? rect.height * 0.25 : -rect.height * 0.25;
+          } else {
+            const isRightPane = anchorX >= rect.width * 0.5;
+            anchorX -= isRightPane ? rect.width * 0.25 : -rect.width * 0.25;
+          }
         }
-        const anchorY = e.clientY - rect.top;
         animateTransformsTo(zoomAtPoint(leftTransform, Math.max(2, fit.zoom * 2.5), anchorX, anchorY));
       } else {
         animateTransformsTo(fit);
       }
     },
-    [animateTransformsTo, computeModeFitTransform, leftTransform, mode, referenceDimensions, splitRatio],
+    [animateTransformsTo, computeModeFitTransform, isStackedSide, leftTransform, mode, referenceDimensions],
   );
 
   const pixelSample = useMemo(() => {
@@ -817,6 +829,7 @@ export function App() {
         leftImage,
         rightImage,
         isAutoAligned,
+        isStackedSide,
         transform: leftTransform,
         rightTransform: syncZoom ? leftTransform : rightTransform,
         mode,
@@ -843,6 +856,7 @@ export function App() {
     fadeAlpha,
     flickerShowRight,
     isAutoAligned,
+    isStackedSide,
     leftImage,
     leftTransform,
     mode,
@@ -863,8 +877,9 @@ export function App() {
         dividerTheme={dividerTheme}
         isSplitMode={mode === 'split'}
         isSideBySideMode={mode === 'side-by-side'}
+        isStackedSide={isStackedSide}
         isPanning={viewportInteraction.isPanning}
-        rightInsetPx={isSidebarOpen ? 384 : 0}
+        rightInsetPx={isSidebarOpen && !isMobileViewport ? 384 : 0}
         onSplitRatioChange={setSplitRatio}
         onUploadFile={handleUploadFile}
         onPointerDownViewport={viewportInteraction.handlePointerDown}

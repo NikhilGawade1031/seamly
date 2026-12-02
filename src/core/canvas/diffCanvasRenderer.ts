@@ -31,6 +31,7 @@ export interface RenderSceneParams {
   rightImage: LoadedImageAsset | null;
   isAutoAligned?: boolean;
   crispPixelGrid?: boolean;
+  isStackedSide?: boolean;
   transform: ViewportTransform;
   rightTransform?: ViewportTransform;
   mode: ComparisonMode;
@@ -218,6 +219,7 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     rightImage,
     isAutoAligned = false,
     crispPixelGrid = false,
+    isStackedSide = false,
     transform,
     rightTransform,
     mode,
@@ -329,45 +331,86 @@ export function renderComparisonScene(params: RenderSceneParams): void {
       drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, 1, rightRect, crispPixelGrid);
     }
   } else if (mode === 'side-by-side') {
-    const splitX = Math.round(viewportWidth * 0.5);
-    const leftOffsetX = -viewportWidth * 0.25;
-    const rightOffsetX = viewportWidth * 0.25;
-    const halfTransformLeft: ViewportTransform = {
-      zoom: transform.zoom,
-      panX: transform.panX + leftOffsetX,
-      panY: transform.panY,
-    };
-    const halfTransformRight: ViewportTransform = {
-      zoom: activeRightTransform.zoom,
-      panX: activeRightTransform.panX + rightOffsetX,
-      panY: activeRightTransform.panY,
-    };
+    if (isStackedSide) {
+      const splitY = Math.round(viewportHeight * 0.5);
+      const topOffsetY = -viewportHeight * 0.25;
+      const bottomOffsetY = viewportHeight * 0.25;
+      const halfTransformTop: ViewportTransform = {
+        zoom: transform.zoom,
+        panX: transform.panX,
+        panY: transform.panY + topOffsetY,
+      };
+      const halfTransformBottom: ViewportTransform = {
+        zoom: activeRightTransform.zoom,
+        panX: activeRightTransform.panX,
+        panY: activeRightTransform.panY + bottomOffsetY,
+      };
 
-    // Left pane
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, 0, splitX, viewportHeight);
-    ctx.clip();
-    if (leftImage) {
-      drawBitmapWithTransform(ctx, leftImage.bitmap, halfTransformLeft, 1, leftRect, crispPixelGrid);
-      if (showPoseOverlay && poseLeft) {
-        drawPoseOverlay(ctx, poseLeft, leftImage, halfTransformLeft, palette.poseA, palette.poseActive, activeBodyPart, 'left');
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, viewportWidth, splitY);
+      ctx.clip();
+      if (leftImage) {
+        drawBitmapWithTransform(ctx, leftImage.bitmap, halfTransformTop, 1, leftRect, crispPixelGrid);
       }
-    }
-    ctx.restore();
+      ctx.restore();
 
-    // Right pane
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(splitX, 0, Math.max(0, viewportWidth - splitX), viewportHeight);
-    ctx.clip();
-    if (rightImage) {
-      drawBitmapWithTransform(ctx, rightImage.bitmap, halfTransformRight, 1, rightRect, crispPixelGrid);
-      if (showPoseOverlay && poseRight) {
-        drawPoseOverlay(ctx, poseRight, rightImage, halfTransformRight, palette.poseB, palette.poseActive, activeBodyPart, 'right');
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, splitY, viewportWidth, Math.max(0, viewportHeight - splitY));
+      ctx.clip();
+      if (rightImage) {
+        drawBitmapWithTransform(
+          ctx,
+          rightImage.bitmap,
+          halfTransformBottom,
+          1,
+          rightRect,
+          crispPixelGrid,
+        );
       }
+      ctx.restore();
+    } else {
+      const splitX = Math.round(viewportWidth * 0.5);
+      const leftOffsetX = -viewportWidth * 0.25;
+      const rightOffsetX = viewportWidth * 0.25;
+      const halfTransformLeft: ViewportTransform = {
+        zoom: transform.zoom,
+        panX: transform.panX + leftOffsetX,
+        panY: transform.panY,
+      };
+      const halfTransformRight: ViewportTransform = {
+        zoom: activeRightTransform.zoom,
+        panX: activeRightTransform.panX + rightOffsetX,
+        panY: activeRightTransform.panY,
+      };
+
+      // Left pane
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, splitX, viewportHeight);
+      ctx.clip();
+      if (leftImage) {
+        drawBitmapWithTransform(ctx, leftImage.bitmap, halfTransformLeft, 1, leftRect, crispPixelGrid);
+        if (showPoseOverlay && poseLeft) {
+          drawPoseOverlay(ctx, poseLeft, leftImage, halfTransformLeft, palette.poseA, palette.poseActive, activeBodyPart, 'left');
+        }
+      }
+      ctx.restore();
+
+      // Right pane
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(splitX, 0, Math.max(0, viewportWidth - splitX), viewportHeight);
+      ctx.clip();
+      if (rightImage) {
+        drawBitmapWithTransform(ctx, rightImage.bitmap, halfTransformRight, 1, rightRect, crispPixelGrid);
+        if (showPoseOverlay && poseRight) {
+          drawPoseOverlay(ctx, poseRight, rightImage, halfTransformRight, palette.poseB, palette.poseActive, activeBodyPart, 'right');
+        }
+      }
+      ctx.restore();
     }
-    ctx.restore();
   }
 
   ctx.restore();
