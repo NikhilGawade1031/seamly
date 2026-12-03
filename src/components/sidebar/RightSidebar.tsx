@@ -183,11 +183,11 @@ export function RightSidebar({
           'fixed z-30 flex flex-col rounded-2xl bg-panel transition-transform duration-200 ease-out',
           // Mobile: floating bottom sheet
           'inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] max-h-[62dvh]',
-          // Desktop: floating right sidebar
-          'sm:inset-x-auto sm:top-4 sm:right-4 sm:bottom-4 sm:max-h-none sm:w-[368px]',
+          // Desktop: cleanly docked floating panel beside viewport (no occlusion)
+          'sm:static sm:inset-auto sm:my-4 sm:mr-4 sm:h-[calc(100dvh-2rem)] sm:max-h-none sm:w-[368px] sm:shrink-0 sm:translate-x-0 sm:translate-y-0',
           isOpen
-            ? 'pointer-events-auto translate-y-0 sm:translate-x-0'
-            : 'pointer-events-none translate-y-[calc(100%+2rem)] sm:translate-y-0 sm:translate-x-[calc(100%+2rem)]',
+            ? 'pointer-events-auto translate-y-0'
+            : 'pointer-events-none translate-y-[calc(100%+2rem)] sm:hidden',
         )}
       >
         {/* Mobile swipe-down grabber handle */}

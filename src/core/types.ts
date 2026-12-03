@@ -2,6 +2,8 @@ export type ImageSlotId = 'left' | 'right';
 
 export type DividerTheme = 'white' | 'black';
 
+export type SplitOrientation = 'vertical' | 'horizontal';
+
 export type ComparisonMode = 'side-by-side' | 'split' | 'fade' | 'flicker' | 'diff';
 
 export type DiffDisplayMode = 'heatmap' | 'mask' | 'rgb';

@@ -8,19 +8,27 @@ import {
   SampleRangePanel,
   type SampleRegionPreviewItem,
 } from '@/components/sidebar/SampleRangePanel';
+import { MagnifierLoupe } from '@/components/viewport/MagnifierLoupe';
 import { SplitViewport } from '@/components/viewport/SplitViewport';
-import { renderComparisonScene, resolveCanvasPalette } from '@/core/canvas/diffCanvasRenderer';
+import { ViewportToolbar } from '@/components/viewport/ViewportToolbar';
+import {
+  renderComparisonScene,
+  renderCompositeExportCanvas,
+  resolveCanvasPalette,
+} from '@/core/canvas/diffCanvasRenderer';
 import {
   disposeImageAsset,
   extractAlignedPixelBuffer,
   extractRegionPreviewDataUrl,
   loadImageAssetFromFile,
 } from '@/core/canvas/imageLoader';
+import { createLocalSamplePair } from '@/core/canvas/samplePairs';
 import {
   computePixelDiff,
   diffBufferToCanvas,
   extractDiffSampleRegions,
   samplePixelPair,
+  sizePresetToRadiusPx,
 } from '@/core/diff/pixelDiffEngine';
 import { compareBodyParts } from '@/core/pose/bodyPartClassifier';
 import { poseService, type PoseEngineStatus } from '@/core/pose/poseService';
@@ -34,7 +42,9 @@ import type {
   ImageSlotId,
   LoadedImageAsset,
   PoseDetectionResult,
+  SampleSizePreset,
   SidebarTabId,
+  SplitOrientation,
   ViewportTransform,
 } from '@/core/types';
 import {
@@ -66,20 +76,36 @@ const MODE_LABELS: Record<ComparisonMode, string> = {
   diff: 'Diff Mode',
 };
 
+function sampleSizeToThresholdBoost(size: SampleSizePreset): number {
+  switch (size) {
+    case 'XS':
+      return 1;
+    case 'S':
+      return 2;
+    case 'M':
+      return 4;
+    case 'L':
+      return 8;
+    case 'XL':
+      return 14;
+  }
+}
+
 export function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewportContainerRef = useRef<HTMLDivElement | null>(null);
   const detectionRunIdRef = useRef(0);
   const animFrameRef = useRef<number | null>(null);
-  const modeToastTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const [leftImage, setLeftImage] = useState<LoadedImageAsset | null>(null);
   const [rightImage, setRightImage] = useState<LoadedImageAsset | null>(null);
 
   const [mode, setMode] = useState<ComparisonMode>('side-by-side');
-  const [modeToastLabel, setModeToastLabel] = useState<string | null>(null);
+  const [toastLabel, setToastLabel] = useState<string | null>(null);
   const [syncZoom, setSyncZoom] = useState(true);
   const [dividerTheme, setDividerTheme] = useState<DividerTheme>('white');
+  const [splitOrientation, setSplitOrientation] = useState<SplitOrientation>('vertical');
   const [splitRatio, setSplitRatio] = useState<number>(DEFAULT_SPLIT_RATIO);
 
   const [leftTransform, setLeftTransform] = useState<ViewportTransform>({ zoom: 1, panX: 0, panY: 0 });
@@ -94,9 +120,18 @@ export function App() {
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
   const [isAlignModalOpen, setIsAlignModalOpen] = useState(false);
   const [isAutoAligned, setIsAutoAligned] = useState(false);
+  const [rightOffset, setRightOffset] = useState<ImageCoordinate>({ x: 0, y: 0 });
+  const [isLoadingSample, setIsLoadingSample] = useState(false);
+
+  const [isLoupeEnabled, setIsLoupeEnabled] = useState(false);
+  const [showPoseOverlay, setShowPoseOverlay] = useState(false);
+  const [degreeThreshold, setDegreeThreshold] = useState(15);
+  const [isPeekingBefore, setIsPeekingBefore] = useState(false);
 
   const [cursorCoord, setCursorCoord] = useState<ImageCoordinate | null>(null);
   const [isPixelLocked, setIsPixelLocked] = useState(false);
+  const [pixelSampleSize, setPixelSampleSize] = useState<SampleSizePreset>('XS');
+  const [sampleRangeSize, setSampleRangeSize] = useState<SampleSizePreset>('M');
 
   const [thresholdPercent, setThresholdPercent] = useState(4);
   const [amplificationPercent, setAmplificationPercent] = useState(200);
@@ -105,8 +140,10 @@ export function App() {
 
   const [fadeSpeedMs, setFadeSpeedMs] = useState(2400);
   const [fadeAlpha, setFadeAlpha] = useState(0.5);
+  const [isFadePlaying, setIsFadePlaying] = useState(true);
   const [flickerIntervalMs, setFlickerIntervalMs] = useState(380);
   const [flickerShowRight, setFlickerShowRight] = useState(false);
+  const [isFlickerPlaying, setIsFlickerPlaying] = useState(true);
 
   const [poseLeft, setPoseLeft] = useState<PoseDetectionResult | null>(null);
   const [poseRight, setPoseRight] = useState<PoseDetectionResult | null>(null);
@@ -118,11 +155,24 @@ export function App() {
   const isMobileViewport = viewportSize.width < 640;
   const isStackedSide = isMobileViewport && viewportSize.height > viewportSize.width;
   const primaryImage = leftImage ?? rightImage;
+  const hasAnyImage = Boolean(leftImage || rightImage);
+  const hasBothImages = Boolean(leftImage && rightImage);
   const hasResolutionMismatch = Boolean(
     leftImage &&
       rightImage &&
       (leftImage.width !== rightImage.width || leftImage.height !== rightImage.height),
   );
+
+  const showToast = useCallback((label: string) => {
+    setToastLabel(label);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastLabel(null);
+      toastTimerRef.current = null;
+    }, 1100);
+  }, []);
 
   const referenceDimensions = useMemo(() => {
     if (isAutoAligned && leftImage && rightImage) {
@@ -189,14 +239,8 @@ export function App() {
   const switchMode = useCallback(
     (nextMode: ComparisonMode) => {
       setMode(nextMode);
-      setModeToastLabel(MODE_LABELS[nextMode]);
-      if (modeToastTimerRef.current !== null) {
-        window.clearTimeout(modeToastTimerRef.current);
-      }
-      modeToastTimerRef.current = window.setTimeout(() => {
-        setModeToastLabel(null);
-        modeToastTimerRef.current = null;
-      }, 1000);
+      setIsPeekingBefore(false);
+      showToast(MODE_LABELS[nextMode]);
 
       if (referenceDimensions) {
         const nextFit = computeModeFitTransform(
@@ -220,6 +264,7 @@ export function App() {
       currentModeFitTransform,
       leftTransform.zoom,
       referenceDimensions,
+      showToast,
       viewportSize.height,
       viewportSize.width,
     ],
@@ -227,15 +272,15 @@ export function App() {
 
   useEffect(() => {
     return () => {
-      if (modeToastTimerRef.current !== null) {
-        window.clearTimeout(modeToastTimerRef.current);
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
       }
     };
   }, []);
 
-  // Fade mode smooth oscillation loop
+  // Fade mode smooth oscillation loop (respects manual pause/scrub)
   useEffect(() => {
-    if (mode !== 'fade') return;
+    if (mode !== 'fade' || !isFadePlaying) return;
     let rafId = 0;
     const start = performance.now();
     const tick = (now: number) => {
@@ -246,16 +291,16 @@ export function App() {
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [fadeSpeedMs, mode]);
+  }, [fadeSpeedMs, isFadePlaying, mode]);
 
-  // Flicker mode alternating A/B timer
+  // Flicker mode alternating A/B timer (respects manual pause)
   useEffect(() => {
-    if (mode !== 'flicker') return;
+    if (mode !== 'flicker' || !isFlickerPlaying) return;
     const id = window.setInterval(() => {
       setFlickerShowRight((v) => !v);
     }, flickerIntervalMs);
     return () => window.clearInterval(id);
-  }, [flickerIntervalMs, mode]);
+  }, [flickerIntervalMs, isFlickerPlaying, mode]);
 
   const cancelAnimation = useCallback(() => {
     if (animFrameRef.current !== null) {
@@ -369,10 +414,11 @@ export function App() {
     mode,
     isStackedSide,
     splitRatio,
+    splitOrientation,
     minZoom,
     fitTransform: currentModeFitTransform,
     isPixelLocked,
-    rightInsetPx: isSidebarOpen && !isMobileViewport ? 384 : 0,
+    rightInsetPx: 0,
     onLeftTransformChange: (t) => {
       cancelAnimation();
       setLeftTransform(t);
@@ -411,6 +457,7 @@ export function App() {
 
         setIsSidebarOpen(true);
         setIsAutoAligned(false);
+        setRightOffset({ x: 0, y: 0 });
         setActiveBodyPart(null);
         setActiveSampleRegionId(null);
         fitToViewportImmediate(nextLeft, nextRight, false, mode);
@@ -434,6 +481,59 @@ export function App() {
     [fitToViewportImmediate, leftImage, mode, rightImage, runPoseDetectionForAssets],
   );
 
+  // Global clipboard image paste (Ctrl+V / Cmd+V)
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      const items = e.clipboardData?.items;
+      if (!items) return;
+
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (!file) continue;
+          e.preventDefault();
+          const slot: ImageSlotId = !leftImage ? 'left' : 'right';
+          showToast(slot === 'left' ? 'Pasted to Before' : 'Pasted to After');
+          void handleUploadFile(file, slot);
+          break;
+        }
+      }
+    };
+
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [handleUploadFile, leftImage, showToast]);
+
+  const handleLoadSamplePair = useCallback(async () => {
+    if (isLoadingSample) return;
+    setIsLoadingSample(true);
+    try {
+      const { left, right } = await createLocalSamplePair();
+      disposeImageAsset(leftImage);
+      disposeImageAsset(rightImage);
+      setLeftImage(left);
+      setRightImage(right);
+      setIsAutoAligned(false);
+      setRightOffset({ x: 0, y: 0 });
+      setActiveBodyPart(null);
+      setActiveSampleRegionId(null);
+      setActiveTab('sample-range');
+      setIsSidebarOpen(true);
+      fitToViewportImmediate(left, right, false, mode);
+      showToast('Sample pair loaded');
+      void runPoseDetectionForAssets(left, right);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to generate sample pair.';
+      logger.warn('Sample pair error', { message });
+    } finally {
+      setIsLoadingSample(false);
+    }
+  }, [fitToViewportImmediate, isLoadingSample, leftImage, mode, rightImage, runPoseDetectionForAssets, showToast]);
+
   const handleConfirmAlign = useCallback(() => {
     if (!leftImage || !rightImage) {
       setIsAlignModalOpen(false);
@@ -449,7 +549,41 @@ export function App() {
     setRightImage(leftImage);
     setPoseLeft(poseRight);
     setPoseRight(poseLeft);
-  }, [leftImage, poseLeft, poseRight, rightImage]);
+    setRightOffset((prev) => ({ x: -prev.x, y: -prev.y }));
+    showToast('Swapped Before & After');
+  }, [leftImage, poseLeft, poseRight, rightImage, showToast]);
+
+  const handleClearSlot = useCallback(
+    (slot: ImageSlotId) => {
+      detectionRunIdRef.current += 1;
+      cancelAnimation();
+      setIsAutoAligned(false);
+      setRightOffset({ x: 0, y: 0 });
+      setActiveBodyPart(null);
+      setActiveSampleRegionId(null);
+
+      if (slot === 'left') {
+        disposeImageAsset(leftImage);
+        setLeftImage(null);
+        setPoseLeft(null);
+        if (!rightImage) {
+          setIsSidebarOpen(false);
+          setIsLoupeEnabled(false);
+          setPoseStatus('idle');
+        }
+      } else {
+        disposeImageAsset(rightImage);
+        setRightImage(null);
+        setPoseRight(null);
+        if (!leftImage) {
+          setIsSidebarOpen(false);
+          setIsLoupeEnabled(false);
+          setPoseStatus('idle');
+        }
+      }
+    },
+    [cancelAnimation, leftImage, rightImage],
+  );
 
   const handleClearImages = useCallback(() => {
     detectionRunIdRef.current += 1;
@@ -472,14 +606,17 @@ export function App() {
     setRightTransform({ zoom: 1, panX: 0, panY: 0 });
     setCursorCoord(null);
     setIsPixelLocked(false);
+    setIsLoupeEnabled(false);
     setIsSidebarOpen(false);
     setIsAlignModalOpen(false);
     setIsAutoAligned(false);
+    setRightOffset({ x: 0, y: 0 });
   }, [cancelAnimation]);
 
   const alignedPixelBuffers = useMemo(() => {
     if (!leftImage && !rightImage) return { left: null, right: null };
-    if (isAutoAligned && leftImage && rightImage && referenceDimensions) {
+    const hasOffset = rightOffset.x !== 0 || rightOffset.y !== 0;
+    if ((isAutoAligned || hasOffset) && leftImage && rightImage && referenceDimensions) {
       return {
         left: extractAlignedPixelBuffer(
           leftImage,
@@ -490,6 +627,7 @@ export function App() {
           rightImage,
           referenceDimensions.width,
           referenceDimensions.height,
+          rightOffset,
         ),
       };
     }
@@ -501,7 +639,7 @@ export function App() {
         ? { width: rightImage.width, height: rightImage.height, data: rightImage.imageData.data }
         : null,
     };
-  }, [isAutoAligned, leftImage, referenceDimensions, rightImage]);
+  }, [isAutoAligned, leftImage, referenceDimensions, rightImage, rightOffset]);
 
   const computedDiff = useMemo(() => {
     if (!alignedPixelBuffers.left || !alignedPixelBuffers.right) return null;
@@ -536,26 +674,38 @@ export function App() {
     [alignedPixelBuffers.left, alignedPixelBuffers.right, poseLeft, poseRight, thresholdPercent],
   );
 
-  const bodyPartPreviewUrls = useMemo(() => {
+  const bodyPartLeftPreviewUrls = useMemo(() => {
+    if (!leftImage) return {};
+    const urls: Partial<Record<BodyPartId, string>> = {};
+    for (const item of bodyPartComparisons) {
+      const region = item.leftRegion;
+      if (!region) continue;
+      urls[item.id] = extractRegionPreviewDataUrl(leftImage, region.boundingBox);
+    }
+    return urls;
+  }, [bodyPartComparisons, leftImage]);
+
+  const bodyPartRightPreviewUrls = useMemo(() => {
     if (!rightImage) return {};
     const urls: Partial<Record<BodyPartId, string>> = {};
     for (const item of bodyPartComparisons) {
-      const region = item.rightRegion ?? (leftImage ? item.leftRegion : null);
+      const region = item.rightRegion;
       if (!region) continue;
       urls[item.id] = extractRegionPreviewDataUrl(rightImage, region.boundingBox);
     }
     return urls;
-  }, [bodyPartComparisons, leftImage, rightImage]);
+  }, [bodyPartComparisons, rightImage]);
 
   // Sample range clustered diff patches with Before/After crops & target zoom levels
   const sampleRegionItems: SampleRegionPreviewItem[] = useMemo(() => {
     if (!leftImage || !rightImage || !alignedPixelBuffers.left || !alignedPixelBuffers.right) {
       return [];
     }
+    const effectiveThreshold = Math.max(thresholdPercent, sampleSizeToThresholdBoost(sampleRangeSize));
     const regions = extractDiffSampleRegions(
       alignedPixelBuffers.left,
       alignedPixelBuffers.right,
-      Math.max(4, thresholdPercent),
+      effectiveThreshold,
       12,
     );
     const container = viewportContainerRef.current;
@@ -576,7 +726,15 @@ export function App() {
         rightPreviewUrl: extractRegionPreviewDataUrl(rightImage, region.boundingBox, 160),
       };
     });
-  }, [alignedPixelBuffers.left, alignedPixelBuffers.right, leftImage, mode, rightImage, thresholdPercent]);
+  }, [
+    alignedPixelBuffers.left,
+    alignedPixelBuffers.right,
+    leftImage,
+    mode,
+    rightImage,
+    sampleRangeSize,
+    thresholdPercent,
+  ]);
 
   const frameRegionInCurrentMode = useCallback(
     (bounds: DiffSampleRegion['boundingBox']) => {
@@ -706,8 +864,14 @@ export function App() {
 
   const pixelSample = useMemo(() => {
     if (!cursorCoord || (!alignedPixelBuffers.left && !alignedPixelBuffers.right)) return null;
-    return samplePixelPair(alignedPixelBuffers.left, alignedPixelBuffers.right, cursorCoord.x, cursorCoord.y, 1);
-  }, [alignedPixelBuffers.left, alignedPixelBuffers.right, cursorCoord]);
+    return samplePixelPair(
+      alignedPixelBuffers.left,
+      alignedPixelBuffers.right,
+      cursorCoord.x,
+      cursorCoord.y,
+      sizePresetToRadiusPx(pixelSampleSize),
+    );
+  }, [alignedPixelBuffers.left, alignedPixelBuffers.right, cursorCoord, pixelSampleSize]);
 
   const handleExportDiffPng = useCallback(() => {
     if (!computedDiff) return;
@@ -719,20 +883,110 @@ export function App() {
       link.download = `seamly-diff-${Date.now()}.png`;
       link.click();
       URL.revokeObjectURL(url);
+      showToast('Exported Diff PNG');
     }, 'image/png');
-  }, [computedDiff]);
+  }, [computedDiff, showToast]);
+
+  const handleExportCompositePng = useCallback(() => {
+    const container = viewportContainerRef.current;
+    if (!container || !hasAnyImage) return;
+    const palette = resolveCanvasPalette(container);
+    const outCanvas = renderCompositeExportCanvas({
+      viewportWidth: viewportSize.width,
+      viewportHeight: viewportSize.height,
+      leftImage,
+      rightImage,
+      isAutoAligned,
+      crispPixelGrid: false,
+      isStackedSide,
+      splitOrientation,
+      rightOffset,
+      transform: leftTransform,
+      rightTransform: syncZoom ? leftTransform : rightTransform,
+      mode,
+      splitRatio,
+      fadeAlpha: isPeekingBefore ? 0 : fadeAlpha,
+      flickerShowRight: isPeekingBefore ? false : flickerShowRight,
+      diffCanvas: computedDiff?.canvas ?? null,
+      diffOpacity: diffOpacityPercent / 100,
+      showPoseOverlay,
+      poseLeft,
+      poseRight,
+      activeBodyPart,
+      palette,
+      dividerColor: dividerTheme === 'white' ? palette.dividerWhite : palette.dividerBlack,
+    });
+    outCanvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `seamly-${mode}-${Date.now()}.png`;
+      link.click();
+      URL.revokeObjectURL(url);
+      showToast('Exported View PNG');
+    }, 'image/png');
+  }, [
+    activeBodyPart,
+    computedDiff?.canvas,
+    diffOpacityPercent,
+    dividerTheme,
+    fadeAlpha,
+    flickerShowRight,
+    hasAnyImage,
+    isAutoAligned,
+    isPeekingBefore,
+    isStackedSide,
+    leftImage,
+    leftTransform,
+    mode,
+    poseLeft,
+    poseRight,
+    rightImage,
+    rightOffset,
+    rightTransform,
+    showPoseOverlay,
+    showToast,
+    splitOrientation,
+    splitRatio,
+    syncZoom,
+    viewportSize.height,
+    viewportSize.width,
+  ]);
 
   const detectedPartIds = useMemo(
     () =>
       bodyPartComparisons
-        .filter((item) => Boolean(bodyPartPreviewUrls[item.id]))
+        .filter((item) => Boolean(bodyPartRightPreviewUrls[item.id] || bodyPartLeftPreviewUrls[item.id]))
         .map((item) => item.id),
-    [bodyPartComparisons, bodyPartPreviewUrls],
+    [bodyPartComparisons, bodyPartLeftPreviewUrls, bodyPartRightPreviewUrls],
   );
+
+  const handleZoomFit = useCallback(() => {
+    if (!referenceDimensions) return;
+    const container = viewportContainerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    animateTransformsTo(
+      computeModeFitTransform(
+        referenceDimensions.width,
+        referenceDimensions.height,
+        rect.width,
+        rect.height,
+        mode,
+      ),
+    );
+  }, [animateTransformsTo, computeModeFitTransform, mode, referenceDimensions]);
 
   const shortcutHandlers = useMemo(
     () => ({
       onToggleDividerTheme: () => setDividerTheme((t) => (t === 'white' ? 'black' : 'white')),
+      onToggleSplitOrientation: () =>
+        setSplitOrientation((o) => {
+          const next = o === 'vertical' ? 'horizontal' : 'vertical';
+          showToast(next === 'vertical' ? 'Vertical Split' : 'Horizontal Split');
+          return next;
+        }),
       onSetMode: (nextMode: ComparisonMode) => switchMode(nextMode),
       onCycleMode: () => {
         const nextMode = MODE_CYCLE[(MODE_CYCLE.indexOf(mode) + 1) % MODE_CYCLE.length];
@@ -743,9 +997,36 @@ export function App() {
         setSyncZoom((prev) => {
           const next = !prev;
           if (next) setRightTransform(leftTransform);
+          showToast(next ? 'Zoom Synced' : 'Zoom Independent');
           return next;
         }),
       onTogglePixelLock: () => setIsPixelLocked((v) => !v),
+      onTogglePoseOverlay: () =>
+        setShowPoseOverlay((v) => {
+          const next = !v;
+          showToast(next ? 'Pose Overlay On' : 'Pose Overlay Off');
+          return next;
+        }),
+      onToggleLoupe: () =>
+        setIsLoupeEnabled((v) => {
+          const next = !v;
+          showToast(next ? 'Loupe On' : 'Loupe Off');
+          return next;
+        }),
+      onTogglePlaybackOrPeek: () => {
+        if (mode === 'fade') {
+          setIsFadePlaying((v) => !v);
+        } else if (mode === 'flicker') {
+          setIsFlickerPlaying((v) => !v);
+        } else {
+          setIsPeekingBefore((v) => !v);
+        }
+      },
+      onEscape: () => {
+        if (isPeekingBefore) setIsPeekingBefore(false);
+        else if (isLoupeEnabled) setIsLoupeEnabled(false);
+        else if (isPixelLocked) setIsPixelLocked(false);
+      },
       onCenterSplit: () => setSplitRatio(DEFAULT_SPLIT_RATIO),
       onNudgeSplit: (delta: number) => setSplitRatio((r) => clampSplitRatio(r + delta)),
       onZoomIn: () => viewportInteraction.zoomByFactor(1.25),
@@ -755,22 +1036,7 @@ export function App() {
           viewportInteraction.zoomToActual(referenceDimensions.width, referenceDimensions.height);
         }
       },
-      onZoomFit: () => {
-        if (referenceDimensions) {
-          const container = viewportContainerRef.current;
-          if (!container) return;
-          const rect = container.getBoundingClientRect();
-          animateTransformsTo(
-            computeModeFitTransform(
-              referenceDimensions.width,
-              referenceDimensions.height,
-              rect.width,
-              rect.height,
-              mode,
-            ),
-          );
-        }
-      },
+      onZoomFit: handleZoomFit,
       onCycleBodyPart: (direction: -1 | 1) => {
         if (detectedPartIds.length === 0) return;
         const currIdx = activeBodyPart ? detectedPartIds.indexOf(activeBodyPart) : -1;
@@ -784,19 +1050,26 @@ export function App() {
     }),
     [
       activeBodyPart,
-      animateTransformsTo,
-      computeModeFitTransform,
       detectedPartIds,
       handleSelectBodyPart,
+      handleZoomFit,
+      isLoupeEnabled,
+      isPeekingBefore,
+      isPixelLocked,
       leftTransform,
       mode,
       referenceDimensions,
+      showToast,
       switchMode,
       viewportInteraction,
     ],
   );
 
   useKeyboardShortcuts(shortcutHandlers);
+
+  // Effective scene values honoring temporary "Peek Before"
+  const effectiveMode: ComparisonMode = isPeekingBefore && mode !== 'side-by-side' ? 'fade' : mode;
+  const effectiveFadeAlpha = isPeekingBefore ? 0 : fadeAlpha;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -829,19 +1102,23 @@ export function App() {
         leftImage,
         rightImage,
         isAutoAligned,
+        crispPixelGrid: true,
         isStackedSide,
+        splitOrientation,
+        rightOffset,
+        lockedPixelCoord: isPixelLocked ? cursorCoord : null,
         transform: leftTransform,
         rightTransform: syncZoom ? leftTransform : rightTransform,
-        mode,
+        mode: effectiveMode,
         splitRatio,
-        fadeAlpha,
+        fadeAlpha: effectiveFadeAlpha,
         flickerShowRight,
         diffCanvas: computedDiff?.canvas ?? null,
         diffOpacity: diffOpacityPercent / 100,
-        showPoseOverlay: false,
-        poseLeft: null,
-        poseRight: null,
-        activeBodyPart: null,
+        showPoseOverlay,
+        poseLeft,
+        poseRight,
+        activeBodyPart,
         palette: resolveCanvasPalette(container),
       });
     };
@@ -851,72 +1128,148 @@ export function App() {
     observer.observe(container);
     return () => observer.disconnect();
   }, [
+    activeBodyPart,
     computedDiff,
+    cursorCoord,
     diffOpacityPercent,
-    fadeAlpha,
+    effectiveFadeAlpha,
+    effectiveMode,
     flickerShowRight,
     isAutoAligned,
+    isPixelLocked,
     isStackedSide,
     leftImage,
     leftTransform,
-    mode,
+    poseLeft,
+    poseRight,
     rightImage,
+    rightOffset,
     rightTransform,
+    showPoseOverlay,
+    splitOrientation,
     splitRatio,
     syncZoom,
   ]);
 
-  return (
-    <main className="relative h-dvh w-full overflow-hidden bg-canvas text-text-primary">
-      <SplitViewport
-        canvasRef={canvasRef}
-        containerRef={viewportContainerRef}
-        leftImage={leftImage}
-        rightImage={rightImage}
-        splitRatio={splitRatio}
-        dividerTheme={dividerTheme}
-        isSplitMode={mode === 'split'}
-        isSideBySideMode={mode === 'side-by-side'}
-        isStackedSide={isStackedSide}
-        isPanning={viewportInteraction.isPanning}
-        rightInsetPx={isSidebarOpen && !isMobileViewport ? 384 : 0}
-        onSplitRatioChange={setSplitRatio}
-        onUploadFile={handleUploadFile}
-        onPointerDownViewport={viewportInteraction.handlePointerDown}
-        onPointerMoveViewport={viewportInteraction.handlePointerMove}
-        onPointerUpViewport={viewportInteraction.handlePointerUp}
-        onPointerLeaveViewport={viewportInteraction.handlePointerLeave}
-        onWheelViewport={viewportInteraction.handleWheel}
-        onDoubleClickViewport={handleDoubleClickViewport}
-      />
+  const hasPoseData = Boolean(poseLeft || poseRight);
 
-      {/* Bottom-center 1-second mode indicator chip */}
-      {modeToastLabel && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 rounded-full bg-panel/90 px-3.5 py-1.5 text-xs font-medium text-text-primary shadow-md"
+  return (
+    <main className="relative flex h-dvh w-full overflow-hidden bg-canvas text-text-primary">
+      <div className="relative min-w-0 flex-1">
+        <SplitViewport
+          canvasRef={canvasRef}
+          containerRef={viewportContainerRef}
+          leftImage={leftImage}
+          rightImage={rightImage}
+          splitRatio={splitRatio}
+          splitOrientation={splitOrientation}
+          dividerTheme={dividerTheme}
+          isSplitMode={mode === 'split' && !isPeekingBefore}
+          isSideBySideMode={mode === 'side-by-side'}
+          isStackedSide={isStackedSide}
+          isPanning={viewportInteraction.isPanning}
+          isLoadingSample={isLoadingSample}
+          onSplitRatioChange={setSplitRatio}
+          onUploadFile={handleUploadFile}
+          onClearSlot={handleClearSlot}
+          onSwapImages={handleSwapImages}
+          onLoadSamplePair={handleLoadSamplePair}
+          onPointerDownViewport={viewportInteraction.handlePointerDown}
+          onPointerMoveViewport={viewportInteraction.handlePointerMove}
+          onPointerUpViewport={viewportInteraction.handlePointerUp}
+          onPointerLeaveViewport={viewportInteraction.handlePointerLeave}
+          onWheelViewport={viewportInteraction.handleWheel}
+          onDoubleClickViewport={handleDoubleClickViewport}
         >
-          {modeToastLabel}
-        </div>
-      )}
+          <MagnifierLoupe
+            enabled={isLoupeEnabled && hasAnyImage}
+            containerRef={viewportContainerRef}
+            leftImage={leftImage}
+            rightImage={rightImage}
+            leftBuffer={alignedPixelBuffers.left}
+            rightBuffer={alignedPixelBuffers.right}
+            isAutoAligned={isAutoAligned}
+            isStackedSide={isStackedSide}
+            mode={mode}
+            leftTransform={leftTransform}
+            rightTransform={syncZoom ? leftTransform : rightTransform}
+            rightOffset={rightOffset}
+          />
+
+          {/* 1-second mode / action indicator chip */}
+          {(toastLabel || isPeekingBefore) && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-none absolute top-12 left-1/2 z-40 -translate-x-1/2 rounded-full bg-panel/95 px-3.5 py-1.5 text-xs font-medium text-text-primary shadow-md sm:top-14"
+            >
+              {isPeekingBefore ? 'Peeking Before (A)' : toastLabel}
+            </div>
+          )}
+
+          {hasAnyImage && (
+            <ViewportToolbar
+              mode={mode}
+              syncZoom={syncZoom}
+              zoom={leftTransform.zoom}
+              splitOrientation={splitOrientation}
+              isLoupeEnabled={isLoupeEnabled}
+              showPoseOverlay={showPoseOverlay}
+              hasPoseData={hasPoseData}
+              isSidebarOpen={isSidebarOpen}
+              isFadePlaying={isFadePlaying}
+              fadeAlpha={fadeAlpha}
+              isFlickerPlaying={isFlickerPlaying}
+              flickerShowRight={flickerShowRight}
+              isPeekingBefore={isPeekingBefore}
+              hasBothImages={hasBothImages}
+              diffStats={computedDiff?.stats ?? null}
+              onModeChange={switchMode}
+              onToggleSyncZoom={shortcutHandlers.onToggleSyncZoom}
+              onZoomActual={shortcutHandlers.onZoomActual}
+              onZoomFit={handleZoomFit}
+              onToggleSplitOrientation={shortcutHandlers.onToggleSplitOrientation}
+              onCenterSplit={shortcutHandlers.onCenterSplit}
+              onToggleLoupe={shortcutHandlers.onToggleLoupe}
+              onTogglePoseOverlay={shortcutHandlers.onTogglePoseOverlay}
+              onToggleSidebar={() => setIsSidebarOpen((v) => !v)}
+              onToggleFadePlay={() => setIsFadePlaying((v) => !v)}
+              onFadeAlphaChange={(alpha) => {
+                setIsFadePlaying(false);
+                setFadeAlpha(alpha);
+              }}
+              onToggleFlickerPlay={() => setIsFlickerPlaying((v) => !v)}
+              onStepFlicker={() => {
+                setIsFlickerPlaying(false);
+                setFlickerShowRight((v) => !v);
+              }}
+              onPeekBeforeChange={setIsPeekingBefore}
+              onOpenShortcuts={() => setIsShortcutsOpen(true)}
+            />
+          )}
+        </SplitViewport>
+      </div>
 
       <RightSidebar
         activeTab={activeTab}
         isOpen={isSidebarOpen}
-        canGestureOpen={Boolean(leftImage || rightImage)}
+        canGestureOpen={hasAnyImage}
         onTabChange={setActiveTab}
         onOpenChange={setIsSidebarOpen}
       >
         {activeTab === 'body-parts' && (
           <BodyPartsPanel
             comparisons={bodyPartComparisons}
-            previewUrls={bodyPartPreviewUrls}
+            leftPreviewUrls={bodyPartLeftPreviewUrls}
+            rightPreviewUrls={bodyPartRightPreviewUrls}
             activeBodyPart={activeBodyPart}
             poseStatus={poseStatus}
             poseError={poseError}
-            hasRightImage={Boolean(rightImage)}
-            degreeThreshold={15}
+            hasAnyImage={hasAnyImage}
+            showPoseOverlay={showPoseOverlay}
+            degreeThreshold={degreeThreshold}
+            onTogglePoseOverlay={shortcutHandlers.onTogglePoseOverlay}
+            onDegreeThresholdChange={setDegreeThreshold}
             onSelectBodyPart={handleSelectBodyPart}
           />
         )}
@@ -924,7 +1277,9 @@ export function App() {
           <SampleRangePanel
             items={sampleRegionItems}
             activeRegionId={activeSampleRegionId}
-            hasBothImages={Boolean(leftImage && rightImage)}
+            hasBothImages={hasBothImages}
+            sampleSize={sampleRangeSize}
+            onSampleSizeChange={setSampleRangeSize}
             onSelectRegion={handleSelectSampleRegion}
           />
         )}
@@ -939,21 +1294,20 @@ export function App() {
             fadeSpeedMs={fadeSpeedMs}
             flickerIntervalMs={flickerIntervalMs}
             dividerTheme={dividerTheme}
+            splitOrientation={splitOrientation}
             zoom={leftTransform.zoom}
             pixelSample={pixelSample}
+            pixelSampleSize={pixelSampleSize}
             isPixelLocked={isPixelLocked}
-            hasAnyImage={Boolean(leftImage || rightImage)}
-            hasBothImages={Boolean(leftImage && rightImage)}
+            hasAnyImage={hasAnyImage}
+            hasBothImages={hasBothImages}
             hasResolutionMismatch={hasResolutionMismatch}
+            isAutoAligned={isAutoAligned}
+            rightOffset={rightOffset}
+            diffStats={computedDiff?.stats ?? null}
             canExportDiff={Boolean(computedDiff)}
             onModeChange={switchMode}
-            onToggleSyncZoom={() =>
-              setSyncZoom((prev) => {
-                const next = !prev;
-                if (next) setRightTransform(leftTransform);
-                return next;
-              })
-            }
+            onToggleSyncZoom={shortcutHandlers.onToggleSyncZoom}
             onDiffModeChange={setDiffMode}
             onThresholdChange={setThresholdPercent}
             onAmplificationChange={setAmplificationPercent}
@@ -961,34 +1315,18 @@ export function App() {
             onFadeSpeedChange={setFadeSpeedMs}
             onFlickerIntervalChange={setFlickerIntervalMs}
             onDividerThemeChange={setDividerTheme}
-            onZoomFit={() => {
-              if (!referenceDimensions) return;
-              const container = viewportContainerRef.current;
-              if (!container) return;
-              const rect = container.getBoundingClientRect();
-              animateTransformsTo(
-                computeModeFitTransform(
-                  referenceDimensions.width,
-                  referenceDimensions.height,
-                  rect.width,
-                  rect.height,
-                  mode,
-                ),
-              );
-            }}
-            onZoomActual={() => {
-              if (referenceDimensions) {
-                viewportInteraction.zoomToActual(
-                  referenceDimensions.width,
-                  referenceDimensions.height,
-                );
-              }
-            }}
+            onSplitOrientationChange={setSplitOrientation}
+            onPixelSampleSizeChange={setPixelSampleSize}
+            onRightOffsetChange={setRightOffset}
+            onToggleAutoAlign={() => setIsAutoAligned((v) => !v)}
+            onZoomFit={handleZoomFit}
+            onZoomActual={shortcutHandlers.onZoomActual}
             onOpenAlignModal={() => setIsAlignModalOpen(true)}
             onSwapImages={handleSwapImages}
             onClearImages={handleClearImages}
             onTogglePixelLock={() => setIsPixelLocked((v) => !v)}
             onExportDiffPng={handleExportDiffPng}
+            onExportCompositePng={handleExportCompositePng}
             onOpenShortcuts={() => setIsShortcutsOpen(true)}
           />
         )}

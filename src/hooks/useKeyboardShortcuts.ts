@@ -3,11 +3,16 @@ import type { ComparisonMode } from '@/core/types';
 
 export interface KeyboardShortcutHandlers {
   onToggleDividerTheme: () => void;
+  onToggleSplitOrientation: () => void;
   onSetMode: (mode: ComparisonMode) => void;
   onCycleMode: () => void;
   onToggleSidebar: () => void;
   onToggleSyncZoom: () => void;
   onTogglePixelLock: () => void;
+  onTogglePoseOverlay: () => void;
+  onToggleLoupe: () => void;
+  onTogglePlaybackOrPeek: () => void;
+  onEscape: () => void;
   onCenterSplit: () => void;
   onNudgeSplit: (delta: number) => void;
   onZoomIn: () => void;
@@ -27,18 +32,23 @@ export interface ShortcutDefinition {
 export const KEYBOARD_SHORTCUTS: readonly ShortcutDefinition[] = [
   { keys: ['Ctrl', 'A'], description: 'Switch comparison mode', category: 'Modes' },
   { keys: ['Ctrl', 'B'], description: 'Toggle inspection sidebar', category: 'Inspection' },
+  { keys: ['Ctrl', 'V'], description: 'Paste image from clipboard', category: 'Viewport' },
   { keys: ['1'], description: 'Side mode (default)', category: 'Modes' },
   { keys: ['2'], description: 'Slide mode', category: 'Modes' },
   { keys: ['3'], description: 'Fade mode', category: 'Modes' },
   { keys: ['4'], description: 'Flicker mode', category: 'Modes' },
   { keys: ['5'], description: 'Diff mode', category: 'Modes' },
+  { keys: ['Space'], description: 'Play / Pause Fade & Flicker or Peek A/B', category: 'Modes' },
   { keys: ['K'], description: 'Toggle Sync Zoom & Pan', category: 'Modes' },
   { keys: ['D'], description: 'Toggle divider line (White / Black)', category: 'Viewport' },
+  { keys: ['H'], description: 'Toggle vertical / horizontal split', category: 'Viewport' },
   { keys: ['C'], description: 'Center split slider to 50%', category: 'Viewport' },
   { keys: ['←', '→'], description: 'Nudge split slider (Shift for 5%)', category: 'Viewport' },
   { keys: ['+', '-'], description: 'Zoom in / Zoom out', category: 'Viewport' },
   { keys: ['F', '0'], description: 'Fit image to split screen', category: 'Viewport' },
   { keys: ['Z'], description: 'Reset zoom to 100% actual pixels', category: 'Viewport' },
+  { keys: ['M'], description: 'Toggle precision Magnifier Loupe', category: 'Inspection' },
+  { keys: ['P'], description: 'Toggle Pose Landmarker skeleton overlay', category: 'Inspection' },
   { keys: ['[', ']'], description: 'Previous / Next detected body part', category: 'Inspection' },
   { keys: ['L'], description: 'Lock / unlock pixel inspector coordinates', category: 'Inspection' },
   { keys: ['?'], description: 'Toggle keyboard shortcuts reference', category: 'Inspection' },
@@ -79,6 +89,17 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers): void {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isEditableTarget(e.target)) return;
 
+      if (e.key === 'Escape') {
+        handlers.onEscape();
+        return;
+      }
+
+      if (e.key === ' ') {
+        e.preventDefault();
+        handlers.onTogglePlaybackOrPeek();
+        return;
+      }
+
       if (e.key === '?' || (e.key === '/' && e.shiftKey)) {
         e.preventDefault();
         handlers.onToggleShortcutsDialog();
@@ -89,6 +110,18 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers): void {
         case 'd':
           e.preventDefault();
           handlers.onToggleDividerTheme();
+          break;
+        case 'h':
+          e.preventDefault();
+          handlers.onToggleSplitOrientation();
+          break;
+        case 'p':
+          e.preventDefault();
+          handlers.onTogglePoseOverlay();
+          break;
+        case 'm':
+          e.preventDefault();
+          handlers.onToggleLoupe();
           break;
         case '1':
           e.preventDefault();

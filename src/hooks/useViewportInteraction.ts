@@ -1,5 +1,11 @@
 import { useCallback, useRef, useState } from 'react';
-import type { ComparisonMode, ImageCoordinate, ImageSlotId, ViewportTransform } from '@/core/types';
+import type {
+  ComparisonMode,
+  ImageCoordinate,
+  ImageSlotId,
+  SplitOrientation,
+  ViewportTransform,
+} from '@/core/types';
 import {
   computeActualSizeTransform,
   computeFitTransform,
@@ -16,6 +22,7 @@ export interface UseViewportInteractionOptions {
   mode: ComparisonMode;
   isStackedSide: boolean;
   splitRatio: number;
+  splitOrientation?: SplitOrientation;
   minZoom: number;
   fitTransform: ViewportTransform | null;
   isPixelLocked: boolean;
@@ -46,6 +53,7 @@ export function useViewportInteraction({
   mode,
   isStackedSide,
   splitRatio,
+  splitOrientation = 'vertical',
   minZoom,
   fitTransform,
   isPixelLocked,
@@ -76,15 +84,20 @@ export function useViewportInteraction({
       const container = containerRef.current;
       if (!container) return 'left';
       const rect = container.getBoundingClientRect();
-      if (mode === 'side-by-side' && isStackedSide && clientY !== undefined) {
+      if (
+        ((mode === 'side-by-side' && isStackedSide) ||
+          (mode === 'split' && splitOrientation === 'horizontal')) &&
+        clientY !== undefined
+      ) {
         const localY = clientY - rect.top;
-        return localY < rect.height * 0.5 ? 'left' : 'right';
+        const boundaryY = mode === 'side-by-side' ? rect.height * 0.5 : rect.height * splitRatio;
+        return localY < boundaryY ? 'left' : 'right';
       }
       const localX = clientX - rect.left;
       const boundary = mode === 'side-by-side' ? rect.width * 0.5 : rect.width * splitRatio;
       return localX < boundary ? 'left' : 'right';
     },
-    [containerRef, isStackedSide, mode, splitRatio],
+    [containerRef, isStackedSide, mode, splitOrientation, splitRatio],
   );
 
   const toAnchorInActivePane = useCallback(
@@ -187,8 +200,6 @@ export function useViewportInteraction({
         return;
       }
 
-      if (mode === 'split') return;
-
       dragStateRef.current = {
         active: true,
         moved: false,
@@ -198,7 +209,7 @@ export function useViewportInteraction({
       };
       setIsPanning(true);
     },
-    [mode, resolveActiveSlot],
+    [resolveActiveSlot],
   );
 
   const handlePointerMove = useCallback(
@@ -228,7 +239,7 @@ export function useViewportInteraction({
         );
 
         const updatePinchTransform = (base: ViewportTransform) => {
-          const panned = mode === 'split' ? base : panByDelta(base, dx, dy);
+          const panned = panByDelta(base, dx, dy);
           return applyClampedZoom(panned, panned.zoom * scaleFactor, anchorX, anchorY);
         };
 

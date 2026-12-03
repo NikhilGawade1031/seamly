@@ -1,4 +1,4 @@
-import type { BoundingBoxNormalized, ImageSlotId, LoadedImageAsset } from '../types';
+import type { BoundingBoxNormalized, ImageCoordinate, ImageSlotId, LoadedImageAsset } from '../types';
 import { createLogger } from '@/lib/logger';
 
 const logger = createLogger('ImageLoader');
@@ -79,8 +79,10 @@ export function extractAlignedPixelBuffer(
   asset: LoadedImageAsset,
   targetWidth: number,
   targetHeight: number,
+  offset: ImageCoordinate = { x: 0, y: 0 },
 ): { width: number; height: number; data: Uint8ClampedArray } {
-  if (asset.width === targetWidth && asset.height === targetHeight) {
+  const hasOffset = offset.x !== 0 || offset.y !== 0;
+  if (asset.width === targetWidth && asset.height === targetHeight && !hasOffset) {
     return { width: asset.width, height: asset.height, data: asset.imageData.data };
   }
 
@@ -97,8 +99,8 @@ export function extractAlignedPixelBuffer(
   const scale = Math.min(targetWidth / asset.width, targetHeight / asset.height);
   const drawW = asset.width * scale;
   const drawH = asset.height * scale;
-  const offsetX = (targetWidth - drawW) / 2;
-  const offsetY = (targetHeight - drawH) / 2;
+  const offsetX = (targetWidth - drawW) / 2 + offset.x;
+  const offsetY = (targetHeight - drawH) / 2 + offset.y;
 
   ctx.drawImage(asset.bitmap, offsetX, offsetY, drawW, drawH);
   const imgData = ctx.getImageData(0, 0, targetWidth, targetHeight);

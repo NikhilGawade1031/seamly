@@ -42,6 +42,15 @@ export function sizePresetToRadiusPx(size: SampleSizePreset): number {
 }
 
 /**
+ * Formats an RGBA pixel as an uppercase #RRGGBB hex string.
+ */
+export function rgbaToHex(rgba: PixelRGBA | null): string {
+  if (!rgba) return '—';
+  const toHex = (n: number) => Math.min(255, Math.max(0, Math.round(n))).toString(16).padStart(2, '0');
+  return `#${toHex(rgba.r)}${toHex(rgba.g)}${toHex(rgba.b)}`.toUpperCase();
+}
+
+/**
  * Maps a normalized intensity [0..1] into a thermal heatmap RGBA color.
  */
 function intensityToHeatmap(intensity: number, alphaByte: number): [number, number, number, number] {

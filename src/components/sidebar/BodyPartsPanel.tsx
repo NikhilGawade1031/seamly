@@ -1,4 +1,4 @@
-import { Loader2, Maximize2 } from 'lucide-react';
+import { Loader2, Maximize2, User } from 'lucide-react';
 import { BODY_PART_CATEGORIES } from '@/core/pose/bodyPartClassifier';
 import type { PoseEngineStatus } from '@/core/pose/poseService';
 import type { BodyPartComparison, BodyPartId } from '@/core/types';
@@ -6,28 +6,37 @@ import { cn } from '@/lib/cn';
 
 export interface BodyPartsPanelProps {
   comparisons: BodyPartComparison[];
-  previewUrls: Partial<Record<BodyPartId, string>>;
+  leftPreviewUrls: Partial<Record<BodyPartId, string>>;
+  rightPreviewUrls: Partial<Record<BodyPartId, string>>;
   activeBodyPart: BodyPartId | null;
   poseStatus: PoseEngineStatus;
   poseError: string | null;
-  hasRightImage: boolean;
+  hasAnyImage: boolean;
+  showPoseOverlay: boolean;
   degreeThreshold: number;
+  onTogglePoseOverlay: () => void;
+  onDegreeThresholdChange: (deg: number) => void;
   onSelectBodyPart: (id: BodyPartId | null) => void;
 }
 
+const ANGLE_TOLERANCES = [10, 15, 25] as const;
+
 /**
- * Categorized Body Parts tab showing cropped visual previews from Image B (After).
- * Clicking any classified region directly zooms the synchronized viewport to frame it,
- * with zero skeleton lines drawn over the main images.
+ * Categorized Body Parts tab showing Before & After cropped previews, angle deltas,
+ * centroid shifts, and skeleton overlay controls. Clicking any region frames it synchronously.
  */
 export function BodyPartsPanel({
   comparisons,
-  previewUrls,
+  leftPreviewUrls,
+  rightPreviewUrls,
   activeBodyPart,
   poseStatus,
   poseError,
-  hasRightImage,
+  hasAnyImage,
+  showPoseOverlay,
   degreeThreshold,
+  onTogglePoseOverlay,
+  onDegreeThresholdChange,
   onSelectBodyPart,
 }: BodyPartsPanelProps) {
   const isBusy = poseStatus === 'initializing' || poseStatus === 'detecting';
@@ -40,15 +49,17 @@ export function BodyPartsPanel({
     );
   }
 
-  if (!hasRightImage) {
+  if (!hasAnyImage) {
     return (
       <div className="flex h-full min-h-40 items-center justify-center px-4 text-center text-xs text-text-muted">
-        Upload After image to preview classified body parts.
+        Upload Before or After image to detect and compare body parts.
       </div>
     );
   }
 
-  const readyItems = comparisons.filter((item) => Boolean(previewUrls[item.id]));
+  const readyItems = comparisons.filter((item) =>
+    Boolean(rightPreviewUrls[item.id] || leftPreviewUrls[item.id]),
+  );
 
   if (isBusy && readyItems.length === 0) {
     return (
@@ -62,13 +73,55 @@ export function BodyPartsPanel({
   if (readyItems.length === 0) {
     return (
       <div className="flex h-full min-h-40 items-center justify-center px-4 text-center text-xs text-text-muted">
-        No body parts detected in After image.
+        No human pose landmarks detected in the current image(s).
       </div>
     );
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3.5">
+      {/* Pose Overlay & Tolerance Controls */}
+      <div className="space-y-2 rounded-xl bg-surface-elevated p-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium text-text-secondary">Skeleton Overlay</span>
+          <button
+            type="button"
+            onClick={onTogglePoseOverlay}
+            aria-pressed={showPoseOverlay}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-none',
+              showPoseOverlay
+                ? 'bg-control-thumb text-accent-foreground'
+                : 'bg-control-badge text-text-secondary hover:text-text-primary',
+            )}
+          >
+            <User className="size-3" aria-hidden="true" />
+            <span>{showPoseOverlay ? 'Visible (P)' : 'Hidden (P)'}</span>
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium text-text-secondary">Angle Alert</span>
+          <div className="flex items-center gap-1 rounded-lg bg-control-badge p-0.5">
+            {ANGLE_TOLERANCES.map((deg) => (
+              <button
+                key={deg}
+                type="button"
+                onClick={() => onDegreeThresholdChange(deg)}
+                className={cn(
+                  'rounded-md px-2 py-0.5 text-[11px] font-medium tabular-nums transition-colors duration-150 focus-visible:outline-none',
+                  degreeThreshold === deg
+                    ? 'bg-control-thumb text-accent-foreground'
+                    : 'text-text-secondary hover:text-text-primary',
+                )}
+              >
+                {deg}°
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
       {activeBodyPart && (
         <button
           type="button"
@@ -93,7 +146,8 @@ export function BodyPartsPanel({
             <div className="grid grid-cols-2 gap-2">
               {items.map((item) => {
                 const isSelected = activeBodyPart === item.id;
-                const previewSrc = previewUrls[item.id];
+                const leftSrc = leftPreviewUrls[item.id];
+                const rightSrc = rightPreviewUrls[item.id];
                 const angleExceedsTolerance =
                   item.angleDeltaDeg !== null && item.angleDeltaDeg > degreeThreshold;
 
@@ -110,11 +164,26 @@ export function BodyPartsPanel({
                     )}
                   >
                     <div className="relative aspect-square w-full overflow-hidden bg-canvas">
-                      <img
-                        src={previewSrc}
-                        alt={item.label}
-                        className="size-full object-cover transition-transform duration-150 group-hover:scale-105"
-                      />
+                      {leftSrc && rightSrc ? (
+                        <div className="grid size-full grid-cols-2 gap-px bg-panel">
+                          <img
+                            src={leftSrc}
+                            alt={`Before ${item.label}`}
+                            className="size-full object-cover transition-transform duration-150 group-hover:scale-105"
+                          />
+                          <img
+                            src={rightSrc}
+                            alt={`After ${item.label}`}
+                            className="size-full object-cover transition-transform duration-150 group-hover:scale-105"
+                          />
+                        </div>
+                      ) : (
+                        <img
+                          src={rightSrc ?? leftSrc}
+                          alt={item.label}
+                          className="size-full object-cover transition-transform duration-150 group-hover:scale-105"
+                        />
+                      )}
 
                       {item.angleDeltaDeg !== null && (
                         <span
@@ -124,6 +193,12 @@ export function BodyPartsPanel({
                           )}
                         >
                           {item.angleDeltaDeg.toFixed(0)}°
+                        </span>
+                      )}
+
+                      {item.centroidShiftPx !== null && (
+                        <span className="absolute bottom-1.5 left-1.5 rounded bg-panel/85 px-1.5 py-0.5 text-[10px] tabular-nums text-text-secondary">
+                          {item.centroidShiftPx.toFixed(0)}px
                         </span>
                       )}
                     </div>

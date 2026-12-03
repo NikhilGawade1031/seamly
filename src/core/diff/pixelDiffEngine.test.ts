@@ -3,6 +3,7 @@ import {
   computePixelDiff,
   computeRegionDiffPercent,
   extractDiffSampleRegions,
+  rgbaToHex,
   samplePixelPair,
   sizePresetToRadiusPx,
   type PixelBuffer,
@@ -139,5 +140,11 @@ describe('pixelDiffEngine', () => {
     expect(regions[0].boundingBox.centerY).toBeLessThan(0.35);
     expect(regions[0].widthPx).toBeGreaterThan(0);
     expect(regions[0].heightPx).toBeGreaterThan(0);
+  });
+
+  it('formats RGBA values as uppercase hex strings', () => {
+    expect(rgbaToHex({ r: 0, g: 15, b: 255, a: 255 })).toBe('#000FFF');
+    expect(rgbaToHex({ r: 56, g: 189, b: 248, a: 128 })).toBe('#38BDF8');
+    expect(rgbaToHex(null)).toBe('—');
   });
 });
