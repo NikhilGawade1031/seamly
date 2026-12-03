@@ -38,6 +38,7 @@ export const KEYBOARD_SHORTCUTS: readonly ShortcutDefinition[] = [
   { keys: ['3'], description: 'Fade mode', category: 'Modes' },
   { keys: ['4'], description: 'Flicker mode', category: 'Modes' },
   { keys: ['5'], description: 'Diff mode', category: 'Modes' },
+  { keys: ['6'], description: 'Invert mode (directional diff)', category: 'Modes' },
   { keys: ['Space'], description: 'Play / Pause Fade & Flicker or Peek A/B', category: 'Modes' },
   { keys: ['K'], description: 'Toggle Sync Zoom & Pan', category: 'Modes' },
   { keys: ['D'], description: 'Toggle divider line (White / Black)', category: 'Viewport' },
@@ -142,6 +143,10 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers): void {
         case '5':
           e.preventDefault();
           handlers.onSetMode('diff');
+          break;
+        case '6':
+          e.preventDefault();
+          handlers.onSetMode('invert');
           break;
         case 'v':
           e.preventDefault();

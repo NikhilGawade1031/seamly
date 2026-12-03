@@ -6,6 +6,7 @@ import type {
   ComparisonMode,
   ImageCoordinate,
   LoadedImageAsset,
+  SplitOrientation,
   ViewportTransform,
 } from '@/core/types';
 import { screenToImage } from '@/core/viewport/viewportMath';
@@ -19,6 +20,9 @@ export interface MagnifierLoupeProps {
   rightBuffer: PixelBuffer | null;
   isAutoAligned: boolean;
   isStackedSide: boolean;
+  syncZoom: boolean;
+  splitRatio: number;
+  splitOrientation: SplitOrientation;
   mode: ComparisonMode;
   leftTransform: ViewportTransform;
   rightTransform: ViewportTransform;
@@ -42,6 +46,9 @@ export function MagnifierLoupe({
   rightBuffer,
   isAutoAligned,
   isStackedSide,
+  syncZoom,
+  splitRatio,
+  splitOrientation,
   mode,
   leftTransform,
   rightTransform,
@@ -72,7 +79,7 @@ export function MagnifierLoupe({
         return;
       }
 
-      // Resolve effective transform under cursor (handles Side mode split panes)
+      // Resolve effective transform under cursor (handles Side mode and independent Split zoom)
       let activeTransform = leftTransform;
       if (mode === 'side-by-side') {
         if (isStackedSide) {
@@ -92,6 +99,12 @@ export function MagnifierLoupe({
             panY: base.panY,
           };
         }
+      } else if (!syncZoom && mode === 'split') {
+        const isAfter =
+          splitOrientation === 'horizontal'
+            ? localY >= rect.height * splitRatio
+            : localX >= rect.width * splitRatio;
+        if (isAfter) activeTransform = rightTransform;
       }
 
       const imgCoord = screenToImage(localX, localY, activeTransform);
@@ -228,6 +241,9 @@ export function MagnifierLoupe({
     rightOffset.x,
     rightOffset.y,
     rightTransform,
+    splitOrientation,
+    splitRatio,
+    syncZoom,
   ]);
 
   if (!enabled) return null;

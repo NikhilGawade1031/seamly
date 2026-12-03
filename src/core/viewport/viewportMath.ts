@@ -1,5 +1,6 @@
 import type {
   BoundingBoxNormalized,
+  ComparisonMode,
   ImageCoordinate,
   ViewportDimensions,
   ViewportTransform,
@@ -173,4 +174,64 @@ export function frameNormalizedBounds(
     panX: viewport.width / 2 - centerImgX * zoom,
     panY: viewport.height / 2 - centerImgY * zoom,
   };
+}
+
+/**
+ * Clamps zoom and pan coordinates so the image always stays properly contained
+ * inside the active pane(s) across every comparison mode without drifting off-screen.
+ */
+export function clampTransformToModeBounds(
+  transform: ViewportTransform,
+  imageWidth: number,
+  imageHeight: number,
+  viewport: ViewportDimensions,
+  mode: ComparisonMode,
+  isStackedSide = false,
+  minZoom = MIN_ZOOM,
+): ViewportTransform {
+  if (imageWidth <= 0 || imageHeight <= 0 || viewport.width <= 0 || viewport.height <= 0) {
+    return transform;
+  }
+
+  const effectiveMin = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, minZoom));
+  const zoom = clamp(transform.zoom, effectiveMin, MAX_ZOOM);
+  const scaledW = imageWidth * zoom;
+  const scaledH = imageHeight * zoom;
+
+  if (mode === 'side-by-side') {
+    if (isStackedSide) {
+      const paneH = viewport.height * 0.5;
+      const panX =
+        scaledW <= viewport.width
+          ? (viewport.width - scaledW) / 2
+          : clamp(transform.panX, viewport.width - scaledW, 0);
+      const panY =
+        scaledH <= paneH
+          ? (viewport.height - scaledH) / 2
+          : clamp(transform.panY, viewport.height * 0.75 - scaledH, viewport.height * 0.25);
+      return { zoom, panX, panY };
+    }
+
+    const paneW = viewport.width * 0.5;
+    const panX =
+      scaledW <= paneW
+        ? (viewport.width - scaledW) / 2
+        : clamp(transform.panX, viewport.width * 0.75 - scaledW, viewport.width * 0.25);
+    const panY =
+      scaledH <= viewport.height
+        ? (viewport.height - scaledH) / 2
+        : clamp(transform.panY, viewport.height - scaledH, 0);
+    return { zoom, panX, panY };
+  }
+
+  const panX =
+    scaledW <= viewport.width
+      ? (viewport.width - scaledW) / 2
+      : clamp(transform.panX, viewport.width - scaledW, 0);
+  const panY =
+    scaledH <= viewport.height
+      ? (viewport.height - scaledH) / 2
+      : clamp(transform.panY, viewport.height - scaledH, 0);
+
+  return { zoom, panX, panY };
 }

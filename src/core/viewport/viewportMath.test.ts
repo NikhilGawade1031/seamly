@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   clampSplitRatio,
+  clampTransformToModeBounds,
   computeActualSizeTransform,
   computeFitTransform,
   frameNormalizedBounds,
@@ -85,5 +86,53 @@ describe('viewportMath', () => {
     const screenCenter = imageToScreen(375, 375, transform);
     expect(screenCenter.x).toBeCloseTo(400, 4);
     expect(screenCenter.y).toBeCloseTo(400, 4);
+  });
+
+  it('contains zoomed and panned transforms inside full viewport and side-by-side panes', () => {
+    // Full viewport (split/diff): image smaller than viewport stays centered
+    const centered = clampTransformToModeBounds(
+      { zoom: 0.5, panX: -500, panY: 500 },
+      1000,
+      800,
+      { width: 1200, height: 800 },
+      'split',
+    );
+    expect(centered.panX).toBeCloseTo(350, 5);
+    expect(centered.panY).toBeCloseTo(200, 5);
+
+    // Full viewport zoomed in: clamps edges flush to viewport
+    const clampedZoomed = clampTransformToModeBounds(
+      { zoom: 2, panX: 150, panY: -2000 },
+      1000,
+      800,
+      { width: 1000, height: 800 },
+      'diff',
+    );
+    expect(clampedZoomed.panX).toBe(0);
+    expect(clampedZoomed.panY).toBe(-800);
+
+    // Side-by-side horizontal: image zoomed in clamps cleanly within 50% pane bounds
+    const sideClamped = clampTransformToModeBounds(
+      { zoom: 1, panX: 900, panY: -500 },
+      1000,
+      800,
+      { width: 1000, height: 800 },
+      'side-by-side',
+      false,
+    );
+    expect(sideClamped.panX).toBe(250);
+    expect(sideClamped.panY).toBe(0);
+
+    // Side-by-side stacked mobile: clamps Y cleanly within top/bottom 50% pane
+    const stackedClamped = clampTransformToModeBounds(
+      { zoom: 1, panX: 500, panY: -1000 },
+      800,
+      1000,
+      { width: 400, height: 800 },
+      'side-by-side',
+      true,
+    );
+    expect(stackedClamped.panX).toBe(0);
+    expect(stackedClamped.panY).toBe(-400);
   });
 });

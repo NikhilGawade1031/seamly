@@ -1,5 +1,6 @@
 import type {
   BoundingBoxNormalized,
+  DiffChannelFilter,
   DiffComputationOptions,
   DiffSampleRegion,
   DiffSummaryStats,
@@ -80,6 +81,43 @@ function readPixelAt(buffer: PixelBuffer, x: number, y: number): [number, number
   ];
 }
 
+function computeChannelNormalizedDelta(
+  lr: number,
+  lg: number,
+  lb: number,
+  la: number,
+  rr: number,
+  rg: number,
+  rb: number,
+  ra: number,
+  channel: DiffChannelFilter,
+): { dr: number; dg: number; db: number; norm: number } {
+  const dr = Math.abs(lr - rr);
+  const dg = Math.abs(lg - rg);
+  const db = Math.abs(lb - rb);
+  const da = Math.abs(la - ra);
+
+  switch (channel) {
+    case 'r':
+      return { dr, dg: 0, db: 0, norm: dr / 255 };
+    case 'g':
+      return { dr: 0, dg, db: 0, norm: dg / 255 };
+    case 'b':
+      return { dr: 0, dg: 0, db, norm: db / 255 };
+    case 'luma': {
+      const lumaA = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+      const lumaB = 0.2126 * rr + 0.7152 * rg + 0.0722 * rb;
+      const dLuma = Math.abs(lumaA - lumaB);
+      return { dr: dLuma, dg: dLuma, db: dLuma, norm: dLuma / 255 };
+    }
+    case 'all':
+    default: {
+      const dist = Math.sqrt(dr * dr + dg * dg + db * db + da * da);
+      return { dr, dg, db, norm: dist / MAX_RGBA_DISTANCE };
+    }
+  }
+}
+
 /**
  * Computes a pixel-by-pixel diff buffer and summary statistics between two RGBA pixel buffers.
  * Runs purely on typed arrays so it is decoupled from DOM/Canvas and testable in Node.
@@ -97,6 +135,7 @@ export function computePixelDiff(
   const thresholdNorm = Math.min(1, Math.max(0, options.thresholdPercent / 100));
   const amp = Math.max(1, options.amplificationPercent / 100);
   const alphaByte = Math.round(Math.min(1, Math.max(0, options.opacityPercent / 100)) * 255);
+  const channel: DiffChannelFilter = options.channel ?? 'all';
 
   let changedPixels = 0;
   let sumDeltaPercent = 0;
@@ -107,13 +146,17 @@ export function computePixelDiff(
       const [lr, lg, lb, la] = readPixelAt(left, x, y);
       const [rr, rg, rb, ra] = readPixelAt(right, x, y);
 
-      const dr = Math.abs(lr - rr);
-      const dg = Math.abs(lg - rg);
-      const db = Math.abs(lb - rb);
-      const da = Math.abs(la - ra);
-
-      const dist = Math.sqrt(dr * dr + dg * dg + db * db + da * da);
-      const norm = dist / MAX_RGBA_DISTANCE;
+      const { dr, dg, db, norm } = computeChannelNormalizedDelta(
+        lr,
+        lg,
+        lb,
+        la,
+        rr,
+        rg,
+        rb,
+        ra,
+        channel,
+      );
       const pct = norm * 100;
 
       sumDeltaPercent += pct;
@@ -148,6 +191,90 @@ export function computePixelDiff(
         out[outIdx + 1] = 0;
         out[outIdx + 2] = 0;
         out[outIdx + 3] = 0;
+      }
+    }
+  }
+
+  return {
+    width,
+    height,
+    data: out,
+    stats: {
+      totalPixels,
+      changedPixels,
+      changedPercent: totalPixels > 0 ? (changedPixels / totalPixels) * 100 : 0,
+      meanDeltaPercent: totalPixels > 0 ? sumDeltaPercent / totalPixels : 0,
+      maxDeltaPercent,
+    },
+  };
+}
+
+/**
+ * Computes a neutral-gray directional difference buffer (128 + (B - A) * gain * 0.5)
+ * so identical pixels cancel to flat #808080 gray while brighter/darker shifts and
+ * 1px edge misalignments appear as crisp directional relief.
+ */
+export function computeDirectionalInvertDiff(
+  left: PixelBuffer,
+  right: PixelBuffer,
+  thresholdPercent: number,
+  amplificationPercent: number,
+  channel: DiffChannelFilter = 'all',
+): ComputedDiffBuffer {
+  const width = Math.max(left.width, right.width);
+  const height = Math.max(left.height, right.height);
+  const totalPixels = width * height;
+  const out = new Uint8ClampedArray(totalPixels * 4);
+
+  const thresholdNorm = Math.min(1, Math.max(0, thresholdPercent / 100));
+  const amp = Math.max(1, amplificationPercent / 100) * 0.5;
+
+  let changedPixels = 0;
+  let sumDeltaPercent = 0;
+  let maxDeltaPercent = 0;
+
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const [lr, lg, lb, la] = readPixelAt(left, x, y);
+      const [rr, rg, rb, ra] = readPixelAt(right, x, y);
+
+      const { norm } = computeChannelNormalizedDelta(lr, lg, lb, la, rr, rg, rb, ra, channel);
+      const pct = norm * 100;
+      sumDeltaPercent += pct;
+      if (pct > maxDeltaPercent) {
+        maxDeltaPercent = pct;
+      }
+
+      const outIdx = (y * width + x) * 4;
+      if (norm > thresholdNorm) {
+        changedPixels += 1;
+        if (channel === 'luma') {
+          const lumaA = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+          const lumaB = 0.2126 * rr + 0.7152 * rg + 0.0722 * rb;
+          const val = Math.min(255, Math.max(0, Math.round(128 + (lumaB - lumaA) * amp)));
+          out[outIdx] = val;
+          out[outIdx + 1] = val;
+          out[outIdx + 2] = val;
+        } else {
+          out[outIdx] =
+            channel === 'all' || channel === 'r'
+              ? Math.min(255, Math.max(0, Math.round(128 + (rr - lr) * amp)))
+              : 128;
+          out[outIdx + 1] =
+            channel === 'all' || channel === 'g'
+              ? Math.min(255, Math.max(0, Math.round(128 + (rg - lg) * amp)))
+              : 128;
+          out[outIdx + 2] =
+            channel === 'all' || channel === 'b'
+              ? Math.min(255, Math.max(0, Math.round(128 + (rb - lb) * amp)))
+              : 128;
+        }
+        out[outIdx + 3] = 255;
+      } else {
+        out[outIdx] = 128;
+        out[outIdx + 1] = 128;
+        out[outIdx + 2] = 128;
+        out[outIdx + 3] = 255;
       }
     }
   }

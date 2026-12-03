@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeDirectionalInvertDiff,
   computePixelDiff,
   computeRegionDiffPercent,
   extractDiffSampleRegions,
@@ -146,5 +147,40 @@ describe('pixelDiffEngine', () => {
     expect(rgbaToHex({ r: 0, g: 15, b: 255, a: 255 })).toBe('#000FFF');
     expect(rgbaToHex({ r: 56, g: 189, b: 248, a: 128 })).toBe('#38BDF8');
     expect(rgbaToHex(null)).toBe('—');
+  });
+
+  it('supports channel-isolated diff and neutral-gray directional invert diff', () => {
+    const a = makeSolidBuffer(2, 1, [100, 100, 100, 255]);
+    const b = makeSolidBuffer(2, 1, [100, 100, 100, 255]);
+    // Pixel 1: Red increases by 40, Green unchanged
+    b.data[4] = 140;
+
+    const greenOnly = computePixelDiff(a, b, {
+      thresholdPercent: 1,
+      amplificationPercent: 100,
+      opacityPercent: 100,
+      mode: 'mask',
+      channel: 'g',
+      sampleRadiusPx: 1,
+    });
+    expect(greenOnly.stats.changedPixels).toBe(0);
+
+    const redOnly = computePixelDiff(a, b, {
+      thresholdPercent: 1,
+      amplificationPercent: 100,
+      opacityPercent: 100,
+      mode: 'mask',
+      channel: 'r',
+      sampleRadiusPx: 1,
+    });
+    expect(redOnly.stats.changedPixels).toBe(1);
+
+    const invert = computeDirectionalInvertDiff(a, b, 1, 200, 'all');
+    // Unchanged pixel (index 0) is flat 128 gray
+    expect(invert.data[0]).toBe(128);
+    expect(invert.data[1]).toBe(128);
+    // Changed pixel (index 1): 128 + (140 - 100) * (200/100 * 0.5) = 168 on R
+    expect(invert.data[4]).toBe(168);
+    expect(invert.data[5]).toBe(128);
   });
 });

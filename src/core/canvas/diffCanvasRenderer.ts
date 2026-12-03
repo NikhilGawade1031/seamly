@@ -44,6 +44,8 @@ export interface RenderSceneParams {
   fadeAlpha: number;
   flickerShowRight: boolean;
   diffCanvas: HTMLCanvasElement | null;
+  invertCanvas?: HTMLCanvasElement | null;
+  soloDiff?: boolean;
   diffOpacity: number;
   showPoseOverlay: boolean;
   poseLeft: PoseDetectionResult | null;
@@ -197,9 +199,16 @@ function drawPoseOverlay(
   activeColor: string,
   activeBodyPart: BodyPartId | null,
   slot: ImageSlotId,
+  drawRect?: AlignedDrawRect,
+  offset?: ImageCoordinate,
 ): void {
   const activeRegion = activeBodyPart ? pose.regions[activeBodyPart] : null;
   const activeSet = new Set(activeRegion?.landmarkIndices ?? []);
+
+  const ox = (drawRect?.x ?? 0) + (offset?.x ?? 0);
+  const oy = (drawRect?.y ?? 0) + (offset?.y ?? 0);
+  const dw = drawRect?.width ?? image.width;
+  const dh = drawRect?.height ?? image.height;
 
   ctx.save();
   ctx.translate(transform.panX, transform.panY);
@@ -221,8 +230,8 @@ function drawPoseOverlay(
     ctx.lineWidth = isHighlighted ? lineWidth * 1.45 : lineWidth;
 
     ctx.beginPath();
-    ctx.moveTo(a.x * image.width, a.y * image.height);
-    ctx.lineTo(b.x * image.width, b.y * image.height);
+    ctx.moveTo(ox + a.x * dw, oy + a.y * dh);
+    ctx.lineTo(ox + b.x * dw, oy + b.y * dh);
     ctx.stroke();
   }
 
@@ -237,8 +246,8 @@ function drawPoseOverlay(
 
     ctx.beginPath();
     ctx.arc(
-      lm.x * image.width,
-      lm.y * image.height,
+      ox + lm.x * dw,
+      oy + lm.y * dh,
       isHighlighted ? pointRadius * 1.3 : pointRadius,
       0,
       Math.PI * 2,
@@ -253,12 +262,7 @@ function drawPoseOverlay(
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.5 / transform.zoom;
     ctx.setLineDash([6 / transform.zoom, 4 / transform.zoom]);
-    ctx.strokeRect(
-      minX * image.width,
-      minY * image.height,
-      width * image.width,
-      height * image.height,
-    );
+    ctx.strokeRect(ox + minX * dw, oy + minY * dh, width * dw, height * dh);
     ctx.setLineDash([]);
 
     // Small tag above bounding box
@@ -266,7 +270,7 @@ function drawPoseOverlay(
     ctx.font = `500 ${tagFontSize}px Inter, system-ui, sans-serif`;
     const tagText = `${slot === 'left' ? 'A' : 'B'}: ${activeRegion.label}`;
     ctx.fillStyle = color;
-    ctx.fillText(tagText, minX * image.width, Math.max(tagFontSize, minY * image.height - 6 / transform.zoom));
+    ctx.fillText(tagText, ox + minX * dw, Math.max(tagFontSize, oy + minY * dh - 6 / transform.zoom));
   }
 
   ctx.restore();
@@ -296,6 +300,8 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     fadeAlpha,
     flickerShowRight,
     diffCanvas,
+    invertCanvas = null,
+    soloDiff = false,
     diffOpacity,
     showPoseOverlay,
     poseLeft,
@@ -344,7 +350,7 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     if (leftImage) {
       drawBitmapWithTransform(ctx, leftImage.bitmap, transform, 1, leftRect, crispPixelGrid);
       if (showPoseOverlay && poseLeft) {
-        drawPoseOverlay(ctx, poseLeft, leftImage, transform, palette.poseA, palette.poseActive, activeBodyPart, 'left');
+        drawPoseOverlay(ctx, poseLeft, leftImage, transform, palette.poseA, palette.poseActive, activeBodyPart, 'left', leftRect);
       }
     }
     drawPixelGridAndLock(ctx, transform, viewportWidth, viewportHeight, refWidth, refHeight, crispPixelGrid, lockedPixelCoord, palette.poseActive);
@@ -362,27 +368,45 @@ export function renderComparisonScene(params: RenderSceneParams): void {
     if (rightImage) {
       drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, 1, rightRect, crispPixelGrid, rightOffset);
       if (showPoseOverlay && poseRight) {
-        drawPoseOverlay(ctx, poseRight, rightImage, activeRightTransform, palette.poseB, palette.poseActive, activeBodyPart, 'right');
+        drawPoseOverlay(ctx, poseRight, rightImage, activeRightTransform, palette.poseB, palette.poseActive, activeBodyPart, 'right', rightRect, rightOffset);
       }
     }
     drawPixelGridAndLock(ctx, activeRightTransform, viewportWidth, viewportHeight, refWidth, refHeight, crispPixelGrid, lockedPixelCoord, palette.poseActive);
     ctx.restore();
   } else if (mode === 'diff') {
-    if (leftImage) {
+    if (!soloDiff || !diffCanvas) {
+      if (leftImage) {
+        drawBitmapWithTransform(ctx, leftImage.bitmap, transform, 1, leftRect, crispPixelGrid);
+      } else if (rightImage) {
+        drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, 1, rightRect, crispPixelGrid, rightOffset);
+      }
+    }
+
+    if (diffCanvas) {
+      drawBitmapWithTransform(ctx, diffCanvas, transform, soloDiff ? 1 : diffOpacity, undefined, crispPixelGrid);
+    }
+
+    if (showPoseOverlay && leftImage && poseLeft) {
+      drawPoseOverlay(ctx, poseLeft, leftImage, transform, palette.poseA, palette.poseActive, activeBodyPart, 'left', leftRect);
+    }
+    if (showPoseOverlay && rightImage && poseRight) {
+      drawPoseOverlay(ctx, poseRight, rightImage, activeRightTransform, palette.poseB, palette.poseActive, activeBodyPart, 'right', rightRect, rightOffset);
+    }
+    drawPixelGridAndLock(ctx, transform, viewportWidth, viewportHeight, refWidth, refHeight, crispPixelGrid, lockedPixelCoord, palette.poseActive);
+  } else if (mode === 'invert') {
+    if (invertCanvas) {
+      drawBitmapWithTransform(ctx, invertCanvas, transform, 1, undefined, crispPixelGrid);
+    } else if (leftImage) {
       drawBitmapWithTransform(ctx, leftImage.bitmap, transform, 1, leftRect, crispPixelGrid);
     } else if (rightImage) {
       drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, 1, rightRect, crispPixelGrid, rightOffset);
     }
 
-    if (diffCanvas) {
-      drawBitmapWithTransform(ctx, diffCanvas, transform, diffOpacity, undefined, crispPixelGrid);
-    }
-
     if (showPoseOverlay && leftImage && poseLeft) {
-      drawPoseOverlay(ctx, poseLeft, leftImage, transform, palette.poseA, palette.poseActive, activeBodyPart, 'left');
+      drawPoseOverlay(ctx, poseLeft, leftImage, transform, palette.poseA, palette.poseActive, activeBodyPart, 'left', leftRect);
     }
     if (showPoseOverlay && rightImage && poseRight) {
-      drawPoseOverlay(ctx, poseRight, rightImage, activeRightTransform, palette.poseB, palette.poseActive, activeBodyPart, 'right');
+      drawPoseOverlay(ctx, poseRight, rightImage, activeRightTransform, palette.poseB, palette.poseActive, activeBodyPart, 'right', rightRect, rightOffset);
     }
     drawPixelGridAndLock(ctx, transform, viewportWidth, viewportHeight, refWidth, refHeight, crispPixelGrid, lockedPixelCoord, palette.poseActive);
   } else if (mode === 'fade') {
@@ -393,23 +417,23 @@ export function renderComparisonScene(params: RenderSceneParams): void {
       drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, fadeAlpha, rightRect, crispPixelGrid, rightOffset);
     }
     if (showPoseOverlay && leftImage && poseLeft) {
-      drawPoseOverlay(ctx, poseLeft, leftImage, transform, palette.poseA, palette.poseActive, activeBodyPart, 'left');
+      drawPoseOverlay(ctx, poseLeft, leftImage, transform, palette.poseA, palette.poseActive, activeBodyPart, 'left', leftRect);
     }
     if (showPoseOverlay && rightImage && poseRight) {
-      drawPoseOverlay(ctx, poseRight, rightImage, activeRightTransform, palette.poseB, palette.poseActive, activeBodyPart, 'right');
+      drawPoseOverlay(ctx, poseRight, rightImage, activeRightTransform, palette.poseB, palette.poseActive, activeBodyPart, 'right', rightRect, rightOffset);
     }
     drawPixelGridAndLock(ctx, transform, viewportWidth, viewportHeight, refWidth, refHeight, crispPixelGrid, lockedPixelCoord, palette.poseActive);
   } else if (mode === 'flicker') {
     if (flickerShowRight && rightImage) {
       drawBitmapWithTransform(ctx, rightImage.bitmap, activeRightTransform, 1, rightRect, crispPixelGrid, rightOffset);
       if (showPoseOverlay && poseRight) {
-        drawPoseOverlay(ctx, poseRight, rightImage, activeRightTransform, palette.poseB, palette.poseActive, activeBodyPart, 'right');
+        drawPoseOverlay(ctx, poseRight, rightImage, activeRightTransform, palette.poseB, palette.poseActive, activeBodyPart, 'right', rightRect, rightOffset);
       }
       drawPixelGridAndLock(ctx, activeRightTransform, viewportWidth, viewportHeight, refWidth, refHeight, crispPixelGrid, lockedPixelCoord, palette.poseActive);
     } else if (leftImage) {
       drawBitmapWithTransform(ctx, leftImage.bitmap, transform, 1, leftRect, crispPixelGrid);
       if (showPoseOverlay && poseLeft) {
-        drawPoseOverlay(ctx, poseLeft, leftImage, transform, palette.poseA, palette.poseActive, activeBodyPart, 'left');
+        drawPoseOverlay(ctx, poseLeft, leftImage, transform, palette.poseA, palette.poseActive, activeBodyPart, 'left', leftRect);
       }
       drawPixelGridAndLock(ctx, transform, viewportWidth, viewportHeight, refWidth, refHeight, crispPixelGrid, lockedPixelCoord, palette.poseActive);
     } else if (rightImage) {
@@ -438,7 +462,7 @@ export function renderComparisonScene(params: RenderSceneParams): void {
       if (leftImage) {
         drawBitmapWithTransform(ctx, leftImage.bitmap, halfTransformTop, 1, leftRect, crispPixelGrid);
         if (showPoseOverlay && poseLeft) {
-          drawPoseOverlay(ctx, poseLeft, leftImage, halfTransformTop, palette.poseA, palette.poseActive, activeBodyPart, 'left');
+          drawPoseOverlay(ctx, poseLeft, leftImage, halfTransformTop, palette.poseA, palette.poseActive, activeBodyPart, 'left', leftRect);
         }
       }
       drawPixelGridAndLock(ctx, halfTransformTop, viewportWidth, viewportHeight, refWidth, refHeight, crispPixelGrid, lockedPixelCoord, palette.poseActive);
@@ -459,7 +483,7 @@ export function renderComparisonScene(params: RenderSceneParams): void {
           rightOffset,
         );
         if (showPoseOverlay && poseRight) {
-          drawPoseOverlay(ctx, poseRight, rightImage, halfTransformBottom, palette.poseB, palette.poseActive, activeBodyPart, 'right');
+          drawPoseOverlay(ctx, poseRight, rightImage, halfTransformBottom, palette.poseB, palette.poseActive, activeBodyPart, 'right', rightRect, rightOffset);
         }
       }
       drawPixelGridAndLock(ctx, halfTransformBottom, viewportWidth, viewportHeight, refWidth, refHeight, crispPixelGrid, lockedPixelCoord, palette.poseActive);
@@ -487,7 +511,7 @@ export function renderComparisonScene(params: RenderSceneParams): void {
       if (leftImage) {
         drawBitmapWithTransform(ctx, leftImage.bitmap, halfTransformLeft, 1, leftRect, crispPixelGrid);
         if (showPoseOverlay && poseLeft) {
-          drawPoseOverlay(ctx, poseLeft, leftImage, halfTransformLeft, palette.poseA, palette.poseActive, activeBodyPart, 'left');
+          drawPoseOverlay(ctx, poseLeft, leftImage, halfTransformLeft, palette.poseA, palette.poseActive, activeBodyPart, 'left', leftRect);
         }
       }
       drawPixelGridAndLock(ctx, halfTransformLeft, viewportWidth, viewportHeight, refWidth, refHeight, crispPixelGrid, lockedPixelCoord, palette.poseActive);
@@ -501,7 +525,7 @@ export function renderComparisonScene(params: RenderSceneParams): void {
       if (rightImage) {
         drawBitmapWithTransform(ctx, rightImage.bitmap, halfTransformRight, 1, rightRect, crispPixelGrid, rightOffset);
         if (showPoseOverlay && poseRight) {
-          drawPoseOverlay(ctx, poseRight, rightImage, halfTransformRight, palette.poseB, palette.poseActive, activeBodyPart, 'right');
+          drawPoseOverlay(ctx, poseRight, rightImage, halfTransformRight, palette.poseB, palette.poseActive, activeBodyPart, 'right', rightRect, rightOffset);
         }
       }
       drawPixelGridAndLock(ctx, halfTransformRight, viewportWidth, viewportHeight, refWidth, refHeight, crispPixelGrid, lockedPixelCoord, palette.poseActive);

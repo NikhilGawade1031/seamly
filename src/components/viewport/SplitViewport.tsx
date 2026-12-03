@@ -39,7 +39,6 @@ export interface SplitViewportProps {
   onPointerMoveViewport: (e: React.PointerEvent<HTMLDivElement>) => void;
   onPointerUpViewport: (e: React.PointerEvent<HTMLDivElement>) => void;
   onPointerLeaveViewport: () => void;
-  onWheelViewport: (e: React.WheelEvent<HTMLDivElement>) => void;
   onDoubleClickViewport?: (e: React.MouseEvent<HTMLDivElement>) => void;
   children?: React.ReactNode;
 }
@@ -70,7 +69,6 @@ export function SplitViewport({
   onPointerMoveViewport,
   onPointerUpViewport,
   onPointerLeaveViewport,
-  onWheelViewport,
   onDoubleClickViewport,
   children,
 }: SplitViewportProps) {
@@ -199,7 +197,6 @@ export function SplitViewport({
       onPointerUp={onPointerUpViewport}
       onPointerCancel={onPointerUpViewport}
       onPointerLeave={onPointerLeaveViewport}
-      onWheel={onWheelViewport}
       onDoubleClick={onDoubleClickViewport}
       className={cn(
         'relative h-full w-full touch-none overflow-hidden bg-canvas select-none',

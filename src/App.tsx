@@ -24,6 +24,7 @@ import {
 } from '@/core/canvas/imageLoader';
 import { createLocalSamplePair } from '@/core/canvas/samplePairs';
 import {
+  computeDirectionalInvertDiff,
   computePixelDiff,
   diffBufferToCanvas,
   extractDiffSampleRegions,
@@ -35,6 +36,7 @@ import { poseService, type PoseEngineStatus } from '@/core/pose/poseService';
 import type {
   BodyPartId,
   ComparisonMode,
+  DiffChannelFilter,
   DiffDisplayMode,
   DiffSampleRegion,
   DividerTheme,
@@ -49,6 +51,7 @@ import type {
 } from '@/core/types';
 import {
   clampSplitRatio,
+  clampTransformToModeBounds,
   computeFitTransform,
   DEFAULT_SPLIT_RATIO,
   frameNormalizedBounds,
@@ -66,6 +69,7 @@ const MODE_CYCLE: readonly ComparisonMode[] = [
   'fade',
   'flicker',
   'diff',
+  'invert',
 ];
 
 const MODE_LABELS: Record<ComparisonMode, string> = {
@@ -74,6 +78,7 @@ const MODE_LABELS: Record<ComparisonMode, string> = {
   fade: 'Fade Mode',
   flicker: 'Flicker Mode',
   diff: 'Diff Mode',
+  invert: 'Invert Mode',
 };
 
 function sampleSizeToThresholdBoost(size: SampleSizePreset): number {
@@ -137,6 +142,8 @@ export function App() {
   const [amplificationPercent, setAmplificationPercent] = useState(200);
   const [diffOpacityPercent, setDiffOpacityPercent] = useState(85);
   const [diffMode, setDiffMode] = useState<DiffDisplayMode>('heatmap');
+  const [diffChannel, setDiffChannel] = useState<DiffChannelFilter>('all');
+  const [soloDiff, setSoloDiff] = useState(false);
 
   const [fadeSpeedMs, setFadeSpeedMs] = useState(2400);
   const [fadeAlpha, setFadeAlpha] = useState(0.5);
@@ -235,6 +242,72 @@ export function App() {
   }, [computeModeFitTransform, mode, referenceDimensions, viewportSize.height, viewportSize.width]);
 
   const minZoom = currentModeFitTransform?.zoom ?? 0.05;
+  const prevFitZoomRef = useRef<number | null>(null);
+
+  const leftBounds = useMemo(() => {
+    if (isAutoAligned && referenceDimensions) return referenceDimensions;
+    if (leftImage) return { width: leftImage.width, height: leftImage.height };
+    return referenceDimensions;
+  }, [isAutoAligned, leftImage, referenceDimensions]);
+
+  const rightBounds = useMemo(() => {
+    if (isAutoAligned && referenceDimensions) return referenceDimensions;
+    if (rightImage) return { width: rightImage.width, height: rightImage.height };
+    return referenceDimensions;
+  }, [isAutoAligned, referenceDimensions, rightImage]);
+
+  // Keep transforms strictly contained & refitted when viewport resizes (e.g. sidebar toggle)
+  useEffect(() => {
+    if (!currentModeFitTransform || !referenceDimensions) {
+      prevFitZoomRef.current = null;
+      return;
+    }
+
+    const prevFitZoom = prevFitZoomRef.current;
+    prevFitZoomRef.current = currentModeFitTransform.zoom;
+
+    setLeftTransform((prev) => {
+      const wasAtFit = prevFitZoom !== null && Math.abs(prev.zoom - prevFitZoom) < 0.025;
+      if (wasAtFit || prev.zoom < currentModeFitTransform.zoom) {
+        return currentModeFitTransform;
+      }
+      const bounds = leftBounds ?? referenceDimensions;
+      return clampTransformToModeBounds(
+        prev,
+        bounds.width,
+        bounds.height,
+        viewportSize,
+        mode,
+        isStackedSide,
+        currentModeFitTransform.zoom,
+      );
+    });
+
+    setRightTransform((prev) => {
+      const wasAtFit = prevFitZoom !== null && Math.abs(prev.zoom - prevFitZoom) < 0.025;
+      if (wasAtFit || prev.zoom < currentModeFitTransform.zoom) {
+        return currentModeFitTransform;
+      }
+      const bounds = rightBounds ?? referenceDimensions;
+      return clampTransformToModeBounds(
+        prev,
+        bounds.width,
+        bounds.height,
+        viewportSize,
+        mode,
+        isStackedSide,
+        currentModeFitTransform.zoom,
+      );
+    });
+  }, [
+    currentModeFitTransform,
+    isStackedSide,
+    leftBounds,
+    mode,
+    referenceDimensions,
+    rightBounds,
+    viewportSize,
+  ]);
 
   const switchMode = useCallback(
     (nextMode: ComparisonMode) => {
@@ -256,6 +329,33 @@ export function App() {
         if (wasAtFit || leftTransform.zoom < nextFit.zoom) {
           setLeftTransform(nextFit);
           setRightTransform(nextFit);
+        } else {
+          const nextStacked =
+            nextMode === 'side-by-side' &&
+            viewportSize.width < 640 &&
+            viewportSize.height > viewportSize.width;
+          setLeftTransform((prev) =>
+            clampTransformToModeBounds(
+              prev,
+              referenceDimensions.width,
+              referenceDimensions.height,
+              viewportSize,
+              nextMode,
+              nextStacked,
+              nextFit.zoom,
+            ),
+          );
+          setRightTransform((prev) =>
+            clampTransformToModeBounds(
+              prev,
+              referenceDimensions.width,
+              referenceDimensions.height,
+              viewportSize,
+              nextMode,
+              nextStacked,
+              nextFit.zoom,
+            ),
+          );
         }
       }
     },
@@ -310,8 +410,20 @@ export function App() {
   }, []);
 
   const animateTransformsTo = useCallback(
-    (target: ViewportTransform, durationMs = 180) => {
+    (targetRaw: ViewportTransform, durationMs = 180) => {
       cancelAnimation();
+      const target =
+        referenceDimensions && viewportSize.width > 0 && viewportSize.height > 0
+          ? clampTransformToModeBounds(
+              targetRaw,
+              referenceDimensions.width,
+              referenceDimensions.height,
+              viewportSize,
+              mode,
+              isStackedSide,
+              minZoom,
+            )
+          : targetRaw;
       const startLeft = leftTransform;
       const startRight = rightTransform;
       const startTime = performance.now();
@@ -346,7 +458,17 @@ export function App() {
 
       animFrameRef.current = requestAnimationFrame(step);
     },
-    [cancelAnimation, leftTransform, rightTransform, syncZoom],
+    [
+      cancelAnimation,
+      isStackedSide,
+      leftTransform,
+      minZoom,
+      mode,
+      referenceDimensions,
+      rightTransform,
+      syncZoom,
+      viewportSize,
+    ],
   );
 
   const fitToViewportImmediate = useCallback(
@@ -416,6 +538,8 @@ export function App() {
     splitRatio,
     splitOrientation,
     minZoom,
+    leftBounds,
+    rightBounds,
     fitTransform: currentModeFitTransform,
     isPixelLocked,
     rightInsetPx: 0,
@@ -648,6 +772,7 @@ export function App() {
       amplificationPercent,
       opacityPercent: 100,
       mode: diffMode,
+      channel: diffChannel,
       sampleRadiusPx: 1,
     });
     return {
@@ -658,7 +783,30 @@ export function App() {
     alignedPixelBuffers.left,
     alignedPixelBuffers.right,
     amplificationPercent,
+    diffChannel,
     diffMode,
+    thresholdPercent,
+  ]);
+
+  const computedInvert = useMemo(() => {
+    if (mode !== 'invert' || !alignedPixelBuffers.left || !alignedPixelBuffers.right) return null;
+    const buffer = computeDirectionalInvertDiff(
+      alignedPixelBuffers.left,
+      alignedPixelBuffers.right,
+      thresholdPercent,
+      amplificationPercent,
+      diffChannel,
+    );
+    return {
+      stats: buffer.stats,
+      canvas: diffBufferToCanvas(buffer),
+    };
+  }, [
+    alignedPixelBuffers.left,
+    alignedPixelBuffers.right,
+    amplificationPercent,
+    diffChannel,
+    mode,
     thresholdPercent,
   ]);
 
@@ -908,6 +1056,8 @@ export function App() {
       fadeAlpha: isPeekingBefore ? 0 : fadeAlpha,
       flickerShowRight: isPeekingBefore ? false : flickerShowRight,
       diffCanvas: computedDiff?.canvas ?? null,
+      invertCanvas: computedInvert?.canvas ?? null,
+      soloDiff,
       diffOpacity: diffOpacityPercent / 100,
       showPoseOverlay,
       poseLeft,
@@ -929,6 +1079,7 @@ export function App() {
   }, [
     activeBodyPart,
     computedDiff?.canvas,
+    computedInvert?.canvas,
     diffOpacityPercent,
     dividerTheme,
     fadeAlpha,
@@ -947,6 +1098,7 @@ export function App() {
     rightTransform,
     showPoseOverlay,
     showToast,
+    soloDiff,
     splitOrientation,
     splitRatio,
     syncZoom,
@@ -1114,6 +1266,8 @@ export function App() {
         fadeAlpha: effectiveFadeAlpha,
         flickerShowRight,
         diffCanvas: computedDiff?.canvas ?? null,
+        invertCanvas: computedInvert?.canvas ?? null,
+        soloDiff,
         diffOpacity: diffOpacityPercent / 100,
         showPoseOverlay,
         poseLeft,
@@ -1130,6 +1284,7 @@ export function App() {
   }, [
     activeBodyPart,
     computedDiff,
+    computedInvert,
     cursorCoord,
     diffOpacityPercent,
     effectiveFadeAlpha,
@@ -1146,6 +1301,7 @@ export function App() {
     rightOffset,
     rightTransform,
     showPoseOverlay,
+    soloDiff,
     splitOrientation,
     splitRatio,
     syncZoom,
@@ -1178,7 +1334,6 @@ export function App() {
           onPointerMoveViewport={viewportInteraction.handlePointerMove}
           onPointerUpViewport={viewportInteraction.handlePointerUp}
           onPointerLeaveViewport={viewportInteraction.handlePointerLeave}
-          onWheelViewport={viewportInteraction.handleWheel}
           onDoubleClickViewport={handleDoubleClickViewport}
         >
           <MagnifierLoupe
@@ -1190,6 +1345,9 @@ export function App() {
             rightBuffer={alignedPixelBuffers.right}
             isAutoAligned={isAutoAligned}
             isStackedSide={isStackedSide}
+            syncZoom={syncZoom}
+            splitRatio={splitRatio}
+            splitOrientation={splitOrientation}
             mode={mode}
             leftTransform={leftTransform}
             rightTransform={syncZoom ? leftTransform : rightTransform}
@@ -1212,6 +1370,7 @@ export function App() {
               mode={mode}
               syncZoom={syncZoom}
               zoom={leftTransform.zoom}
+              rightZoom={rightTransform.zoom}
               splitOrientation={splitOrientation}
               isLoupeEnabled={isLoupeEnabled}
               showPoseOverlay={showPoseOverlay}
@@ -1288,6 +1447,8 @@ export function App() {
             mode={mode}
             syncZoom={syncZoom}
             diffMode={diffMode}
+            diffChannel={diffChannel}
+            soloDiff={soloDiff}
             thresholdPercent={thresholdPercent}
             amplificationPercent={amplificationPercent}
             diffOpacityPercent={diffOpacityPercent}
@@ -1309,6 +1470,8 @@ export function App() {
             onModeChange={switchMode}
             onToggleSyncZoom={shortcutHandlers.onToggleSyncZoom}
             onDiffModeChange={setDiffMode}
+            onDiffChannelChange={setDiffChannel}
+            onToggleSoloDiff={() => setSoloDiff((v) => !v)}
             onThresholdChange={setThresholdPercent}
             onAmplificationChange={setAmplificationPercent}
             onDiffOpacityChange={setDiffOpacityPercent}

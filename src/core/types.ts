@@ -4,9 +4,11 @@ export type DividerTheme = 'white' | 'black';
 
 export type SplitOrientation = 'vertical' | 'horizontal';
 
-export type ComparisonMode = 'side-by-side' | 'split' | 'fade' | 'flicker' | 'diff';
+export type ComparisonMode = 'side-by-side' | 'split' | 'fade' | 'flicker' | 'diff' | 'invert';
 
 export type DiffDisplayMode = 'heatmap' | 'mask' | 'rgb';
+
+export type DiffChannelFilter = 'all' | 'luma' | 'r' | 'g' | 'b';
 
 export type SidebarTabId = 'body-parts' | 'sample-range' | 'pro-mode';
 
@@ -107,6 +109,7 @@ export interface DiffComputationOptions {
   amplificationPercent: number;
   opacityPercent: number;
   mode: DiffDisplayMode;
+  channel?: DiffChannelFilter;
   sampleRadiusPx: number;
 }
 

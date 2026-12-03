@@ -24,6 +24,7 @@ export interface ViewportToolbarProps {
   mode: ComparisonMode;
   syncZoom: boolean;
   zoom: number;
+  rightZoom?: number;
   splitOrientation: SplitOrientation;
   isLoupeEnabled: boolean;
   showPoseOverlay: boolean;
@@ -59,6 +60,7 @@ const MODES: ReadonlyArray<{ id: ComparisonMode; label: string; shortcut: string
   { id: 'fade', label: 'Fade', shortcut: '3' },
   { id: 'flicker', label: 'Flicker', shortcut: '4' },
   { id: 'diff', label: 'Diff', shortcut: '5' },
+  { id: 'invert', label: 'Invert', shortcut: '6' },
 ];
 
 /**
@@ -69,6 +71,7 @@ export function ViewportToolbar({
   mode,
   syncZoom,
   zoom,
+  rightZoom,
   splitOrientation,
   isLoupeEnabled,
   showPoseOverlay,
@@ -202,8 +205,14 @@ export function ViewportToolbar({
         </div>
       )}
 
-      {mode === 'diff' && diffStats && (
+      {(mode === 'diff' || mode === 'invert') && diffStats && (
         <div className="pointer-events-auto flex items-center gap-3 rounded-xl bg-panel/95 px-3 py-1.5 text-[11px] tabular-nums shadow-md">
+          {mode === 'invert' && (
+            <>
+              <span className="text-text-muted">Neutral = Match</span>
+              <span className="h-3 w-px bg-surface-active" aria-hidden="true" />
+            </>
+          )}
           <span className="text-text-secondary">
             Changed{' '}
             <strong className="font-semibold text-text-primary">
@@ -335,7 +344,9 @@ export function ViewportToolbar({
             title="Reset zoom to 100% actual pixels (Z)"
             className="rounded-lg bg-surface px-2 py-1 font-mono text-[11px] font-medium tabular-nums text-text-primary transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-none"
           >
-            {Math.round(zoom * 100)}%
+            {!syncZoom && rightZoom !== undefined && Math.abs(rightZoom - zoom) > 0.01
+              ? `${Math.round(zoom * 100)}% / ${Math.round(rightZoom * 100)}%`
+              : `${Math.round(zoom * 100)}%`}
           </button>
 
           <button

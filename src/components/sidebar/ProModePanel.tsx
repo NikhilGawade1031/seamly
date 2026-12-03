@@ -19,6 +19,7 @@ import { SizeSelector } from '@/components/controls/SizeSelector';
 import { rgbaToHex } from '@/core/diff/pixelDiffEngine';
 import type {
   ComparisonMode,
+  DiffChannelFilter,
   DiffDisplayMode,
   DiffSummaryStats,
   DividerTheme,
@@ -34,6 +35,8 @@ export interface ProModePanelProps {
   mode: ComparisonMode;
   syncZoom: boolean;
   diffMode: DiffDisplayMode;
+  diffChannel: DiffChannelFilter;
+  soloDiff: boolean;
   thresholdPercent: number;
   amplificationPercent: number;
   diffOpacityPercent: number;
@@ -55,6 +58,8 @@ export interface ProModePanelProps {
   onModeChange: (mode: ComparisonMode) => void;
   onToggleSyncZoom: () => void;
   onDiffModeChange: (mode: DiffDisplayMode) => void;
+  onDiffChannelChange: (channel: DiffChannelFilter) => void;
+  onToggleSoloDiff: () => void;
   onThresholdChange: (value: number) => void;
   onAmplificationChange: (value: number) => void;
   onDiffOpacityChange: (value: number) => void;
@@ -82,12 +87,21 @@ const VIEW_MODES: ReadonlyArray<{ id: ComparisonMode; label: string }> = [
   { id: 'fade', label: 'Fade' },
   { id: 'flicker', label: 'Flicker' },
   { id: 'diff', label: 'Diff' },
+  { id: 'invert', label: 'Invert' },
 ];
 
 const DIFF_MODES: ReadonlyArray<{ id: DiffDisplayMode; label: string }> = [
   { id: 'heatmap', label: 'Heatmap' },
   { id: 'mask', label: 'Mask' },
   { id: 'rgb', label: 'RGB' },
+];
+
+const DIFF_CHANNELS: ReadonlyArray<{ id: DiffChannelFilter; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'luma', label: 'Luma' },
+  { id: 'r', label: 'R' },
+  { id: 'g', label: 'G' },
+  { id: 'b', label: 'B' },
 ];
 
 function formatRgba(rgba: PixelRGBA | null): string {
@@ -108,6 +122,8 @@ export function ProModePanel({
   mode,
   syncZoom,
   diffMode,
+  diffChannel,
+  soloDiff,
   thresholdPercent,
   amplificationPercent,
   diffOpacityPercent,
@@ -129,6 +145,8 @@ export function ProModePanel({
   onModeChange,
   onToggleSyncZoom,
   onDiffModeChange,
+  onDiffChannelChange,
+  onToggleSoloDiff,
   onThresholdChange,
   onAmplificationChange,
   onDiffOpacityChange,
@@ -243,7 +261,7 @@ export function ProModePanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-5 gap-1 rounded-lg bg-control-badge p-1">
+        <div className="grid grid-cols-3 gap-1 rounded-lg bg-control-badge p-1">
           {VIEW_MODES.map((item) => {
             const active = mode === item.id;
             return (
@@ -347,6 +365,47 @@ export function ProModePanel({
               </button>
             );
           })}
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-text-secondary">Channel</span>
+          <div className="grid grid-cols-5 gap-0.5 rounded-lg bg-control-badge p-0.5">
+            {DIFF_CHANNELS.map((item) => {
+              const active = diffChannel === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onDiffChannelChange(item.id)}
+                  className={cn(
+                    'rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none',
+                    active
+                      ? 'bg-control-thumb text-accent-foreground'
+                      : 'text-text-secondary hover:text-text-primary',
+                  )}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium text-text-secondary">Solo Diff Canvas</span>
+          <button
+            type="button"
+            onClick={onToggleSoloDiff}
+            aria-pressed={soloDiff}
+            className={cn(
+              'rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 focus-visible:outline-none',
+              soloDiff
+                ? 'bg-control-thumb text-accent-foreground'
+                : 'bg-control-badge text-text-secondary hover:text-text-primary',
+            )}
+          >
+            {soloDiff ? 'Solo Black' : 'Over Image'}
+          </button>
         </div>
 
         <div className="space-y-1">
