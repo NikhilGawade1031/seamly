@@ -29,3 +29,9 @@ coverage
 
 # Copied runtime wasm assets (synced via postinstall/script)
 public/mediapipe/wasm/
+
+# Cloudflare CLI & Wrangler local artifacts
+.cloudflare/
+.wrangler/
+.dev.vars*
+.env*
