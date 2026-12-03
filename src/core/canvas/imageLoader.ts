@@ -1,9 +1,68 @@
-import type { BoundingBoxNormalized, ImageCoordinate, ImageSlotId, LoadedImageAsset } from '../types';
+import {
+  applyAlignmentToCanvasContext,
+  isIdentityAlignment,
+  normalizeAlignment,
+} from '../alignment/imageAlignment';
+import type {
+  BoundingBoxNormalized,
+  ImageCoordinate,
+  ImageSlotId,
+  LoadedImageAsset,
+  RightAlignmentTransform,
+} from '../types';
 import { createLogger } from '@/lib/logger';
 
 const logger = createLogger('ImageLoader');
 
 const ALLOWED_IMAGE_EXTENSIONS = /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i;
+
+interface PooledScratchCanvas {
+  doc: Document;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+}
+
+let alignedScratchPool: PooledScratchCanvas | null = null;
+let thumbScratchPool: PooledScratchCanvas | null = null;
+
+function acquireScratchCanvas(
+  width: number,
+  height: number,
+  willReadFrequently: boolean,
+): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
+  if (typeof document === 'undefined') return null;
+
+  const existing = willReadFrequently ? alignedScratchPool : thumbScratchPool;
+  if (existing && existing.doc === document) {
+    const { canvas, ctx } = existing;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    } else {
+      ctx.clearRect(0, 0, width, height);
+    }
+    return { canvas, ctx };
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d', willReadFrequently ? { willReadFrequently: true } : undefined);
+  if (!ctx) return null;
+
+  const entry: PooledScratchCanvas = { doc: document, canvas, ctx };
+  if (willReadFrequently) {
+    alignedScratchPool = entry;
+  } else {
+    thumbScratchPool = entry;
+  }
+  return { canvas, ctx };
+}
+
+function clamp01(value: number, fallback = 0): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(1, Math.max(0, value));
+}
 
 /**
  * Validates whether a File represents a supported browser-decodable image.
@@ -26,18 +85,26 @@ export async function loadImageAssetFromFile(
   if (!isSupportedImageFile(file)) {
     throw new Error(`Unsupported file format for "${file.name}". Please upload PNG, JPEG, WebP, or AVIF.`);
   }
+  if (file.size === 0) {
+    throw new Error(`Image file "${file.name}" is empty.`);
+  }
 
   const objectUrl = URL.createObjectURL(file);
+  let bitmap: ImageBitmap | null = null;
+  let canvas: HTMLCanvasElement | null = null;
 
   try {
-    const bitmap = await createImageBitmap(file);
-    const canvas = document.createElement('canvas');
+    bitmap = await createImageBitmap(file);
+    if (bitmap.width <= 0 || bitmap.height <= 0) {
+      throw new Error(`Image "${file.name}" has invalid zero dimensions (${bitmap.width}x${bitmap.height}).`);
+    }
+
+    canvas = document.createElement('canvas');
     canvas.width = bitmap.width;
     canvas.height = bitmap.height;
 
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) {
-      bitmap.close();
       throw new Error('Unable to acquire 2D canvas context for pixel extraction.');
     }
 
@@ -66,8 +133,24 @@ export async function loadImageAssetFromFile(
       imageData,
     };
   } catch (error) {
-    URL.revokeObjectURL(objectUrl);
+    if (bitmap) {
+      try {
+        bitmap.close();
+      } catch {
+        // Ignore already-closed bitmap
+      }
+    }
+    try {
+      URL.revokeObjectURL(objectUrl);
+    } catch {
+      // Ignore revoke errors
+    }
     throw error;
+  } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }
 }
 
@@ -79,32 +162,53 @@ export function extractAlignedPixelBuffer(
   asset: LoadedImageAsset,
   targetWidth: number,
   targetHeight: number,
-  offset: ImageCoordinate = { x: 0, y: 0 },
+  alignment: ImageCoordinate | Partial<RightAlignmentTransform> = { x: 0, y: 0 },
 ): { width: number; height: number; data: Uint8ClampedArray } {
-  const hasOffset = offset.x !== 0 || offset.y !== 0;
-  if (asset.width === targetWidth && asset.height === targetHeight && !hasOffset) {
+  const tw = Number.isFinite(targetWidth) ? Math.floor(targetWidth) : 0;
+  const th = Number.isFinite(targetHeight) ? Math.floor(targetHeight) : 0;
+  if (tw <= 0 || th <= 0 || asset.width <= 0 || asset.height <= 0) {
+    return { width: 0, height: 0, data: new Uint8ClampedArray(0) };
+  }
+
+  const norm = normalizeAlignment(alignment);
+  const hasTransform = !isIdentityAlignment(norm);
+  if (asset.width === tw && asset.height === th && !hasTransform) {
     return { width: asset.width, height: asset.height, data: asset.imageData.data };
   }
 
-  const canvas = document.createElement('canvas');
-  canvas.width = targetWidth;
-  canvas.height = targetHeight;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) {
+  const pooled = acquireScratchCanvas(tw, th, true);
+  if (!pooled) {
     return { width: asset.width, height: asset.height, data: asset.imageData.data };
   }
 
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  const scale = Math.min(targetWidth / asset.width, targetHeight / asset.height);
-  const drawW = asset.width * scale;
-  const drawH = asset.height * scale;
-  const offsetX = (targetWidth - drawW) / 2 + offset.x;
-  const offsetY = (targetHeight - drawH) / 2 + offset.y;
+  try {
+    const { ctx } = pooled;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    const scale = Math.min(tw / asset.width, th / asset.height);
+    const drawW = asset.width * scale;
+    const drawH = asset.height * scale;
+    const offsetX = (tw - drawW) / 2;
+    const offsetY = (th - drawH) / 2;
 
-  ctx.drawImage(asset.bitmap, offsetX, offsetY, drawW, drawH);
-  const imgData = ctx.getImageData(0, 0, targetWidth, targetHeight);
-  return { width: targetWidth, height: targetHeight, data: imgData.data };
+    const hasRotOrScale =
+      Math.abs(norm.rotationDeg) >= 1e-4 || Math.abs(norm.scale - 1) >= 1e-4;
+    if (hasRotOrScale) {
+      ctx.save();
+      applyAlignmentToCanvasContext(ctx, tw * 0.5, th * 0.5, norm);
+      ctx.drawImage(asset.bitmap, offsetX, offsetY, drawW, drawH);
+      ctx.restore();
+    } else {
+      ctx.drawImage(asset.bitmap, offsetX + norm.x, offsetY + norm.y, drawW, drawH);
+    }
+    const imgData = ctx.getImageData(0, 0, tw, th);
+    return { width: tw, height: th, data: imgData.data };
+  } catch (error) {
+    logger.warn('Failed to extract aligned pixel buffer; falling back to source buffer', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return { width: asset.width, height: asset.height, data: asset.imageData.data };
+  }
 }
 
 /**
@@ -116,40 +220,50 @@ export async function alignImageAssetToDimensions(
   targetWidth: number,
   targetHeight: number,
 ): Promise<LoadedImageAsset> {
-  if (asset.width === targetWidth && asset.height === targetHeight) {
+  const tw = Number.isFinite(targetWidth) ? Math.floor(targetWidth) : 0;
+  const th = Number.isFinite(targetHeight) ? Math.floor(targetHeight) : 0;
+  if (tw <= 0 || th <= 0 || asset.width <= 0 || asset.height <= 0) {
+    throw new Error(`Invalid alignment dimensions (${tw}x${th}).`);
+  }
+  if (asset.width === tw && asset.height === th) {
     return asset;
   }
 
   const canvas = document.createElement('canvas');
-  canvas.width = targetWidth;
-  canvas.height = targetHeight;
+  canvas.width = tw;
+  canvas.height = th;
 
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) {
-    throw new Error('Unable to acquire 2D canvas context for image alignment.');
+  try {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      throw new Error('Unable to acquire 2D canvas context for image alignment.');
+    }
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    const scale = Math.min(tw / asset.width, th / asset.height);
+    const drawW = asset.width * scale;
+    const drawH = asset.height * scale;
+    const offsetX = (tw - drawW) / 2;
+    const offsetY = (th - drawH) / 2;
+
+    ctx.drawImage(asset.bitmap, offsetX, offsetY, drawW, drawH);
+    const imageData = ctx.getImageData(0, 0, tw, th);
+    const alignedBitmap = await createImageBitmap(canvas);
+
+    return {
+      ...asset,
+      width: tw,
+      height: th,
+      isAligned: true,
+      bitmap: alignedBitmap,
+      imageData,
+    };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
   }
-
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-
-  const scale = Math.min(targetWidth / asset.width, targetHeight / asset.height);
-  const drawW = asset.width * scale;
-  const drawH = asset.height * scale;
-  const offsetX = (targetWidth - drawW) / 2;
-  const offsetY = (targetHeight - drawH) / 2;
-
-  ctx.drawImage(asset.bitmap, offsetX, offsetY, drawW, drawH);
-  const imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
-  const alignedBitmap = await createImageBitmap(canvas);
-
-  return {
-    ...asset,
-    width: targetWidth,
-    height: targetHeight,
-    isAligned: true,
-    bitmap: alignedBitmap,
-    imageData,
-  };
 }
 
 /**
@@ -160,25 +274,39 @@ export function extractRegionPreviewDataUrl(
   bounds: BoundingBoxNormalized,
   maxThumbSize = 220,
 ): string {
-  const sx = Math.max(0, Math.floor(bounds.minX * asset.width));
-  const sy = Math.max(0, Math.floor(bounds.minY * asset.height));
-  const sw = Math.max(1, Math.min(asset.width - sx, Math.ceil(bounds.width * asset.width)));
-  const sh = Math.max(1, Math.min(asset.height - sy, Math.ceil(bounds.height * asset.height)));
+  if (asset.width <= 0 || asset.height <= 0 || !Number.isFinite(maxThumbSize) || maxThumbSize <= 0) {
+    return '';
+  }
+
+  const minX = clamp01(bounds.minX, 0);
+  const minY = clamp01(bounds.minY, 0);
+  const boxW = clamp01(bounds.width, 0);
+  const boxH = clamp01(bounds.height, 0);
+
+  const sx = Math.min(asset.width - 1, Math.max(0, Math.floor(minX * asset.width)));
+  const sy = Math.min(asset.height - 1, Math.max(0, Math.floor(minY * asset.height)));
+  const sw = Math.max(1, Math.min(asset.width - sx, Math.ceil(boxW * asset.width)));
+  const sh = Math.max(1, Math.min(asset.height - sy, Math.ceil(boxH * asset.height)));
 
   const scale = Math.min(1, maxThumbSize / Math.max(sw, sh));
   const dw = Math.max(1, Math.round(sw * scale));
   const dh = Math.max(1, Math.round(sh * scale));
 
-  const canvas = document.createElement('canvas');
-  canvas.width = dw;
-  canvas.height = dh;
+  const pooled = acquireScratchCanvas(dw, dh, false);
+  if (!pooled) return '';
 
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return '';
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(asset.bitmap, sx, sy, sw, sh, 0, 0, dw, dh);
-  return canvas.toDataURL('image/png');
+  try {
+    const { canvas, ctx } = pooled;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(asset.bitmap, sx, sy, sw, sh, 0, 0, dw, dh);
+    return canvas.toDataURL('image/png');
+  } catch (error) {
+    logger.warn('Failed to render region preview thumbnail', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return '';
+  }
 }
 
 /**
@@ -187,9 +315,15 @@ export function extractRegionPreviewDataUrl(
 export function disposeImageAsset(asset: LoadedImageAsset | null | undefined): void {
   if (!asset) return;
   try {
-    asset.bitmap.close();
+    asset.bitmap?.close?.();
   } catch {
     // Bitmap may already be closed
   }
-  URL.revokeObjectURL(asset.objectUrl);
+  if (asset.objectUrl) {
+    try {
+      URL.revokeObjectURL(asset.objectUrl);
+    } catch {
+      // Object URL may already be revoked
+    }
+  }
 }

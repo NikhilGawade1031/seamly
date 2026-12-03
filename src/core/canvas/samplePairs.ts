@@ -1,15 +1,42 @@
 import type { ImageSlotId, LoadedImageAsset } from '../types';
-import { loadImageAssetFromFile } from './imageLoader';
+import { disposeImageAsset, loadImageAssetFromFile } from './imageLoader';
+
+function fillRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+): void {
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, width, height, radius);
+  } else {
+    const r = Math.min(radius, width / 2, height / 2);
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + width, y, x + width, y + height, r);
+    ctx.arcTo(x + width, y + height, x, y + height, r);
+    ctx.arcTo(x, y + height, x, y, r);
+    ctx.arcTo(x, y, x + width, y, r);
+    ctx.closePath();
+  }
+  ctx.fill();
+}
 
 function canvasToPngFile(canvas: HTMLCanvasElement, filename: string): Promise<File> {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (!blob) {
-        reject(new Error('Failed to generate sample image blob.'));
-        return;
-      }
-      resolve(new File([blob], filename, { type: 'image/png' }));
-    }, 'image/png');
+    try {
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          reject(new Error('Failed to generate sample image blob.'));
+          return;
+        }
+        resolve(new File([blob], filename, { type: 'image/png' }));
+      }, 'image/png');
+    } catch (error) {
+      reject(error instanceof Error ? error : new Error('Failed to export sample canvas.'));
+    }
   });
 }
 
@@ -26,18 +53,16 @@ function drawSampleStudioFrame(
   // Subtle calibration grid
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
   ctx.lineWidth = 1;
+  ctx.beginPath();
   for (let x = 80; x < width; x += 80) {
-    ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x, height);
-    ctx.stroke();
   }
   for (let y = 80; y < height; y += 80) {
-    ctx.beginPath();
     ctx.moveTo(0, y);
     ctx.lineTo(width, y);
-    ctx.stroke();
   }
+  ctx.stroke();
 
   // Studio card container
   const cardX = 120;
@@ -45,21 +70,15 @@ function drawSampleStudioFrame(
   const cardW = width - 240;
   const cardH = height - 200;
   ctx.fillStyle = '#1a1b20';
-  ctx.beginPath();
-  ctx.roundRect(cardX, cardY, cardW, cardH, 24);
-  ctx.fill();
+  fillRoundedRect(ctx, cardX, cardY, cardW, cardH, 24);
 
   // Header bar inside card
   ctx.fillStyle = '#25272e';
-  ctx.beginPath();
-  ctx.roundRect(cardX + 32, cardY + 28, cardW - 64, 56, 14);
-  ctx.fill();
+  fillRoundedRect(ctx, cardX + 32, cardY + 28, cardW - 64, 56, 14);
 
   // Header status badge (changed color + width between Before and After)
   ctx.fillStyle = variant === 'before' ? '#38bdf8' : '#34d399';
-  ctx.beginPath();
-  ctx.roundRect(cardX + 52, cardY + 44, variant === 'before' ? 118 : 146, 24, 12);
-  ctx.fill();
+  fillRoundedRect(ctx, cardX + 52, cardY + 44, variant === 'before' ? 118 : 146, 24, 12);
 
   ctx.fillStyle = '#09090b';
   ctx.font = '600 13px system-ui, sans-serif';
@@ -69,9 +88,7 @@ function drawSampleStudioFrame(
   const figCx = cardX + 240;
   const figCy = cardY + 340;
   ctx.fillStyle = '#23252c';
-  ctx.beginPath();
-  ctx.roundRect(cardX + 48, cardY + 116, 384, cardH - 156, 18);
-  ctx.fill();
+  fillRoundedRect(ctx, cardX + 48, cardY + 116, 384, cardH - 156, 18);
 
   // Stylized studio figure (arm angle shifts cleanly between Before and After)
   ctx.strokeStyle = variant === 'before' ? '#e4e4e7' : '#f4f4f6';
@@ -132,15 +149,11 @@ function drawSampleStudioFrame(
     ctx.fillText(bar.label, colX, rowY);
 
     ctx.fillStyle = '#2a2c34';
-    ctx.beginPath();
-    ctx.roundRect(colX, rowY + 14, colW, 18, 9);
-    ctx.fill();
+    fillRoundedRect(ctx, colX, rowY + 14, colW, 18, 9);
 
     const ratio = variant === 'before' ? bar.before : bar.after;
     ctx.fillStyle = bar.color;
-    ctx.beginPath();
-    ctx.roundRect(colX, rowY + 14, colW * ratio, 18, 9);
-    ctx.fill();
+    fillRoundedRect(ctx, colX, rowY + 14, colW * ratio, 18, 9);
   });
 
   // Bottom swatch strip (2nd swatch shifts hue in After)
@@ -152,9 +165,7 @@ function drawSampleStudioFrame(
 
   swatchColors.forEach((hex, i) => {
     ctx.fillStyle = hex;
-    ctx.beginPath();
-    ctx.roundRect(colX + i * 96, swatchY, 80, 80, 14);
-    ctx.fill();
+    fillRoundedRect(ctx, colX + i * 96, swatchY, 80, 80, 14);
   });
 
   // Subtle corner alignment markers
@@ -177,23 +188,51 @@ export async function createLocalSamplePair(): Promise<Record<ImageSlotId, Loade
   leftCanvas.width = width;
   leftCanvas.height = height;
   const leftCtx = leftCanvas.getContext('2d');
-  if (leftCtx) drawSampleStudioFrame(leftCtx, width, height, 'before');
 
   const rightCanvas = document.createElement('canvas');
   rightCanvas.width = width;
   rightCanvas.height = height;
   const rightCtx = rightCanvas.getContext('2d');
-  if (rightCtx) drawSampleStudioFrame(rightCtx, width, height, 'after');
 
-  const [leftFile, rightFile] = await Promise.all([
-    canvasToPngFile(leftCanvas, 'sample-before.png'),
-    canvasToPngFile(rightCanvas, 'sample-after.png'),
-  ]);
+  if (!leftCtx || !rightCtx) {
+    leftCanvas.width = 0;
+    leftCanvas.height = 0;
+    rightCanvas.width = 0;
+    rightCanvas.height = 0;
+    throw new Error('Unable to acquire 2D canvas context for sample generation.');
+  }
 
-  const [left, right] = await Promise.all([
+  let leftFile: File;
+  let rightFile: File;
+  try {
+    drawSampleStudioFrame(leftCtx, width, height, 'before');
+    drawSampleStudioFrame(rightCtx, width, height, 'after');
+
+    [leftFile, rightFile] = await Promise.all([
+      canvasToPngFile(leftCanvas, 'sample-before.png'),
+      canvasToPngFile(rightCanvas, 'sample-after.png'),
+    ]);
+  } finally {
+    leftCanvas.width = 0;
+    leftCanvas.height = 0;
+    rightCanvas.width = 0;
+    rightCanvas.height = 0;
+  }
+
+  const [leftResult, rightResult] = await Promise.allSettled([
     loadImageAssetFromFile(leftFile, 'left'),
     loadImageAssetFromFile(rightFile, 'right'),
   ]);
 
-  return { left, right };
+  if (leftResult.status === 'rejected' || rightResult.status === 'rejected') {
+    if (leftResult.status === 'fulfilled') disposeImageAsset(leftResult.value);
+    if (rightResult.status === 'fulfilled') disposeImageAsset(rightResult.value);
+    const reason =
+      leftResult.status === 'rejected'
+        ? leftResult.reason
+        : (rightResult as PromiseRejectedResult).reason;
+    throw reason instanceof Error ? reason : new Error('Failed to load sample image pair.');
+  }
+
+  return { left: leftResult.value, right: rightResult.value };
 }

@@ -32,6 +32,10 @@
 }
 
 @layer base {
+  html {
+    color-scheme: dark;
+  }
+
   html,
   body,
   #root {
@@ -40,6 +44,7 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overscroll-behavior: none;
     background-color: var(--color-canvas);
     color: var(--color-text-primary);
     font-family:
@@ -53,6 +58,11 @@
 }
 
 /* Custom thin dark scrollbar for sidebar */
+.seamly-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-surface-active) transparent;
+}
+
 .seamly-scroll::-webkit-scrollbar {
   width: 5px;
   height: 5px;

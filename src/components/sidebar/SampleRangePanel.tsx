@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { ChevronLeft, ChevronRight, Maximize2 } from 'lucide-react';
 import { SizeSelector } from '@/components/controls/SizeSelector';
 import type { DiffSampleRegion, SampleSizePreset } from '@/core/types';
@@ -23,7 +24,7 @@ export interface SampleRangePanelProps {
  * Sample Range tab displaying clustered diff patches with Before & After crop previews,
  * sensitivity size preset, sequential Prev/Next region stepping, and target zoom levels.
  */
-export function SampleRangePanel({
+export const SampleRangePanel = memo(function SampleRangePanel({
   items,
   activeRegionId,
   hasBothImages,
@@ -33,7 +34,7 @@ export function SampleRangePanel({
 }: SampleRangePanelProps) {
   if (!hasBothImages) {
     return (
-      <div className="flex h-full min-h-40 items-center justify-center px-4 text-center text-xs text-text-muted">
+      <div className="flex h-full min-h-40 items-center justify-center px-4 text-center text-pretty text-xs text-text-muted">
         Upload both Before and After images to inspect sample regions.
       </div>
     );
@@ -62,7 +63,7 @@ export function SampleRangePanel({
       />
 
       {items.length === 0 ? (
-        <div className="flex min-h-36 items-center justify-center rounded-xl bg-surface-elevated px-4 text-center text-xs text-text-muted">
+        <div className="flex min-h-36 items-center justify-center rounded-xl bg-surface-elevated px-4 text-center text-pretty text-xs text-text-muted">
           No pixel differences detected at current threshold.
         </div>
       ) : (
@@ -73,7 +74,7 @@ export function SampleRangePanel({
               type="button"
               onClick={() => stepRegion(-1)}
               aria-label="Previous changed region"
-              className="flex size-7 items-center justify-center rounded-lg bg-control-badge text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none"
+              className="flex size-7 items-center justify-center rounded-lg bg-control-badge text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
             >
               <ChevronLeft className="size-3.5" aria-hidden="true" />
             </button>
@@ -88,7 +89,7 @@ export function SampleRangePanel({
               type="button"
               onClick={() => stepRegion(1)}
               aria-label="Next changed region"
-              className="flex size-7 items-center justify-center rounded-lg bg-control-badge text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none"
+              className="flex size-7 items-center justify-center rounded-lg bg-control-badge text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
             >
               <ChevronRight className="size-3.5" aria-hidden="true" />
             </button>
@@ -98,7 +99,7 @@ export function SampleRangePanel({
             <button
               type="button"
               onClick={() => onSelectRegion(null)}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-surface-elevated py-2 text-xs font-medium text-text-primary transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-none"
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-surface-elevated py-2 text-xs font-medium text-text-primary transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
             >
               <Maximize2 className="size-3.5" aria-hidden="true" />
               <span>Reset to Full View</span>
@@ -111,11 +112,12 @@ export function SampleRangePanel({
               <button
                 key={region.id}
                 type="button"
+                aria-pressed={isSelected}
                 onClick={() => onSelectRegion(isSelected ? null : region)}
                 className={cn(
-                  'group w-full rounded-xl p-2.5 text-left transition-colors duration-150 focus-visible:outline-none',
+                  'group w-full rounded-xl p-2.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60',
                   isSelected
-                    ? 'bg-surface-active'
+                    ? 'bg-surface-active ring-1 ring-inset ring-accent/60'
                     : 'bg-surface-elevated hover:bg-surface-hover',
                 )}
               >
@@ -140,23 +142,45 @@ export function SampleRangePanel({
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
-                  <div className="aspect-square overflow-hidden rounded-lg bg-canvas">
-                    {leftPreviewUrl && (
+                  <div className="relative aspect-square overflow-hidden rounded-lg bg-canvas">
+                    {leftPreviewUrl ? (
                       <img
                         src={leftPreviewUrl}
                         alt={`Before sample ${region.index}`}
-                        className="size-full object-cover transition-transform duration-150 group-hover:scale-105"
+                        decoding="async"
+                        className="size-full object-cover transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none"
                       />
+                    ) : (
+                      <div className="flex size-full items-center justify-center text-[10px] text-text-muted">
+                        Before
+                      </div>
                     )}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-1 left-1 rounded bg-panel/80 px-1 py-px text-[9px] font-medium text-text-secondary"
+                    >
+                      A
+                    </span>
                   </div>
-                  <div className="aspect-square overflow-hidden rounded-lg bg-canvas">
-                    {rightPreviewUrl && (
+                  <div className="relative aspect-square overflow-hidden rounded-lg bg-canvas">
+                    {rightPreviewUrl ? (
                       <img
                         src={rightPreviewUrl}
                         alt={`After sample ${region.index}`}
-                        className="size-full object-cover transition-transform duration-150 group-hover:scale-105"
+                        decoding="async"
+                        className="size-full object-cover transition-transform duration-150 group-hover:scale-105 motion-reduce:transition-none"
                       />
+                    ) : (
+                      <div className="flex size-full items-center justify-center text-[10px] text-text-muted">
+                        After
+                      </div>
                     )}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-1 left-1 rounded bg-panel/80 px-1 py-px text-[9px] font-medium text-text-secondary"
+                    >
+                      B
+                    </span>
                   </div>
                 </div>
               </button>
@@ -166,4 +190,4 @@ export function SampleRangePanel({
       )}
     </div>
   );
-}
+});

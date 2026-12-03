@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { ComparisonMode } from '@/core/types';
 
 export interface KeyboardShortcutHandlers {
@@ -20,6 +20,7 @@ export interface KeyboardShortcutHandlers {
   onZoomActual: () => void;
   onZoomFit: () => void;
   onCycleBodyPart: (direction: -1 | 1) => void;
+  onStepBatchPair?: (direction: -1 | 1) => void;
   onToggleShortcutsDialog: () => void;
 }
 
@@ -51,153 +52,219 @@ export const KEYBOARD_SHORTCUTS: readonly ShortcutDefinition[] = [
   { keys: ['M'], description: 'Toggle precision Magnifier Loupe', category: 'Inspection' },
   { keys: ['P'], description: 'Toggle Pose Landmarker skeleton overlay', category: 'Inspection' },
   { keys: ['[', ']'], description: 'Previous / Next detected body part', category: 'Inspection' },
+  { keys: ['Alt', '←/→'], description: 'Previous / Next batch pair', category: 'Inspection' },
   { keys: ['L'], description: 'Lock / unlock pixel inspector coordinates', category: 'Inspection' },
   { keys: ['?'], description: 'Toggle keyboard shortcuts reference', category: 'Inspection' },
 ];
 
 function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
+  if (!(target instanceof Element)) return false;
   const tag = target.tagName.toLowerCase();
   if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
-  if (target.isContentEditable) return true;
-  if (target.getAttribute('role') === 'slider') return true;
+  if (target instanceof HTMLElement && target.isContentEditable) return true;
+  if (target.closest('[contenteditable="true"], [contenteditable=""], [role="slider"], [role="spinbutton"]')) {
+    return true;
+  }
   return false;
+}
+
+function isInteractiveControlForSpace(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest(
+      'button, a[href], summary, [role="button"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="switch"]',
+    ),
+  );
+}
+
+function isNavigationWidgetForArrows(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(target.closest('[role="tab"], [role="tablist"], [role="menuitem"], [role="radiogroup"]'));
+}
+
+function hasOpenModalDialog(): boolean {
+  return Boolean(
+    document.querySelector(
+      '[role="dialog"]:not([data-closed]), [aria-modal="true"]:not([data-closed]), dialog[open]',
+    ),
+  );
 }
 
 /**
  * Registers global keyboard shortcuts including Ctrl+A mode switching and Ctrl+B sidebar toggle.
  */
 export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers): void {
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers;
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      if (hasOpenModalDialog()) return;
+
       const lower = e.key.toLowerCase();
+      const activeHandlers = handlersRef.current;
 
       // Ctrl+B / Cmd+B toggles sidebar
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && lower === 'b') {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && lower === 'b') {
+        if (e.repeat) return;
         e.preventDefault();
-        handlers.onToggleSidebar();
+        activeHandlers.onToggleSidebar();
         return;
       }
 
       // Ctrl+A / Cmd+A cycles comparison modes (skip if user is typing in an input)
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && lower === 'a') {
-        if (isEditableTarget(e.target)) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && lower === 'a') {
+        if (isEditableTarget(e.target) || e.repeat) return;
         e.preventDefault();
-        handlers.onCycleMode();
+        activeHandlers.onCycleMode();
         return;
+      }
+
+      // Alt+ArrowLeft / Alt+ArrowRight steps through batch filmstrip pairs
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.key === 'ArrowLeft' && activeHandlers.onStepBatchPair && !isEditableTarget(e.target)) {
+          e.preventDefault();
+          activeHandlers.onStepBatchPair(-1);
+          return;
+        }
+        if (e.key === 'ArrowRight' && activeHandlers.onStepBatchPair && !isEditableTarget(e.target)) {
+          e.preventDefault();
+          activeHandlers.onStepBatchPair(1);
+          return;
+        }
       }
 
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isEditableTarget(e.target)) return;
 
       if (e.key === 'Escape') {
-        handlers.onEscape();
+        if (e.repeat) return;
+        activeHandlers.onEscape();
         return;
       }
 
       if (e.key === ' ') {
+        if (isInteractiveControlForSpace(e.target) || e.repeat) return;
         e.preventDefault();
-        handlers.onTogglePlaybackOrPeek();
+        activeHandlers.onTogglePlaybackOrPeek();
         return;
       }
 
       if (e.key === '?' || (e.key === '/' && e.shiftKey)) {
+        if (e.repeat) return;
         e.preventDefault();
-        handlers.onToggleShortcutsDialog();
+        activeHandlers.onToggleShortcutsDialog();
         return;
       }
 
       switch (lower) {
         case 'd':
+          if (e.repeat) return;
           e.preventDefault();
-          handlers.onToggleDividerTheme();
+          activeHandlers.onToggleDividerTheme();
           break;
         case 'h':
+          if (e.repeat) return;
           e.preventDefault();
-          handlers.onToggleSplitOrientation();
+          activeHandlers.onToggleSplitOrientation();
           break;
         case 'p':
+          if (e.repeat) return;
           e.preventDefault();
-          handlers.onTogglePoseOverlay();
+          activeHandlers.onTogglePoseOverlay();
           break;
         case 'm':
+          if (e.repeat) return;
           e.preventDefault();
-          handlers.onToggleLoupe();
+          activeHandlers.onToggleLoupe();
           break;
         case '1':
+          if (e.repeat) return;
           e.preventDefault();
-          handlers.onSetMode('side-by-side');
+          activeHandlers.onSetMode('side-by-side');
           break;
         case '2':
+          if (e.repeat) return;
           e.preventDefault();
-          handlers.onSetMode('split');
+          activeHandlers.onSetMode('split');
           break;
         case '3':
+          if (e.repeat) return;
           e.preventDefault();
-          handlers.onSetMode('fade');
+          activeHandlers.onSetMode('fade');
           break;
         case '4':
+          if (e.repeat) return;
           e.preventDefault();
-          handlers.onSetMode('flicker');
+          activeHandlers.onSetMode('flicker');
           break;
         case '5':
+          if (e.repeat) return;
           e.preventDefault();
-          handlers.onSetMode('diff');
+          activeHandlers.onSetMode('diff');
           break;
         case '6':
+          if (e.repeat) return;
           e.preventDefault();
-          handlers.onSetMode('invert');
+          activeHandlers.onSetMode('invert');
           break;
         case 'v':
+          if (e.repeat) return;
           e.preventDefault();
-          handlers.onCycleMode();
+          activeHandlers.onCycleMode();
           break;
         case 'k':
+          if (e.repeat) return;
           e.preventDefault();
-          handlers.onToggleSyncZoom();
+          activeHandlers.onToggleSyncZoom();
           break;
         case 'l':
+          if (e.repeat) return;
           e.preventDefault();
-          handlers.onTogglePixelLock();
+          activeHandlers.onTogglePixelLock();
           break;
         case 'c':
+          if (e.repeat) return;
           e.preventDefault();
-          handlers.onCenterSplit();
+          activeHandlers.onCenterSplit();
           break;
         case 'f':
         case '0':
+          if (e.repeat) return;
           e.preventDefault();
-          handlers.onZoomFit();
+          activeHandlers.onZoomFit();
           break;
         case 'z':
+          if (e.repeat) return;
           e.preventDefault();
-          handlers.onZoomActual();
+          activeHandlers.onZoomActual();
           break;
         case '=':
         case '+':
           e.preventDefault();
-          handlers.onZoomIn();
+          activeHandlers.onZoomIn();
           break;
         case '-':
         case '_':
           e.preventDefault();
-          handlers.onZoomOut();
+          activeHandlers.onZoomOut();
           break;
         case '[':
           e.preventDefault();
-          handlers.onCycleBodyPart(-1);
+          activeHandlers.onCycleBodyPart(-1);
           break;
         case ']':
           e.preventDefault();
-          handlers.onCycleBodyPart(1);
+          activeHandlers.onCycleBodyPart(1);
           break;
         default:
-          if (e.key === 'ArrowLeft') {
+          if (e.key === 'ArrowLeft' && !isNavigationWidgetForArrows(e.target)) {
             e.preventDefault();
-            handlers.onNudgeSplit(e.shiftKey ? -0.05 : -0.01);
-          } else if (e.key === 'ArrowRight') {
+            activeHandlers.onNudgeSplit(e.shiftKey ? -0.05 : -0.01);
+          } else if (e.key === 'ArrowRight' && !isNavigationWidgetForArrows(e.target)) {
             e.preventDefault();
-            handlers.onNudgeSplit(e.shiftKey ? 0.05 : 0.01);
+            activeHandlers.onNudgeSplit(e.shiftKey ? 0.05 : 0.01);
           }
           break;
       }
@@ -205,5 +272,5 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers): void {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handlers]);
+  }, []);
 }

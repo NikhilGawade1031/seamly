@@ -10,6 +10,14 @@ export type DiffDisplayMode = 'heatmap' | 'mask' | 'rgb';
 
 export type DiffChannelFilter = 'all' | 'luma' | 'r' | 'g' | 'b';
 
+export type DiffMetric = 'rgba' | 'cielab' | 'yiq';
+
+export interface SubjectMaskBuffer {
+  width: number;
+  height: number;
+  data: Uint8Array;
+}
+
 export type SidebarTabId = 'body-parts' | 'sample-range' | 'pro-mode';
 
 export type SampleSizePreset = 'XS' | 'S' | 'M' | 'L' | 'XL';
@@ -74,6 +82,83 @@ export interface ImageCoordinate {
   y: number;
 }
 
+export interface RightAlignmentTransform {
+  x: number;
+  y: number;
+  rotationDeg: number;
+  scale: number;
+}
+
+export type AutoAlignMethod = 'cross-correlation' | 'pose-guided';
+
+export interface AnchorSnapState {
+  active: boolean;
+  leftAnchor: ImageCoordinate | null;
+  rightAnchor: ImageCoordinate | null;
+}
+
+export type CanvasToolMode = 'inspect' | 'ruler' | 'protractor' | 'pin';
+
+export interface RulerMeasurement {
+  id: string;
+  a: ImageCoordinate;
+  b: ImageCoordinate;
+  dx: number;
+  dy: number;
+  distancePx: number;
+  angleDeg: number;
+}
+
+export interface ProtractorMeasurement {
+  id: string;
+  a: ImageCoordinate;
+  vertex: ImageCoordinate;
+  b: ImageCoordinate;
+  angleDeg: number;
+}
+
+export interface ReviewPin {
+  id: string;
+  index: number;
+  x: number;
+  y: number;
+  note: string;
+  createdAt: number;
+}
+
+export interface BatchPairItem {
+  id: string;
+  label: string;
+  leftFile: File;
+  rightFile: File;
+  status: 'pending' | 'ready' | 'error';
+  changedPercent: number | null;
+  ssim: number | null;
+  passed: boolean | null;
+}
+
+export interface InspectionSettings {
+  mode: ComparisonMode;
+  dividerTheme: DividerTheme;
+  splitOrientation: SplitOrientation;
+  diffMode: DiffDisplayMode;
+  diffChannel: DiffChannelFilter;
+  diffMetric: DiffMetric;
+  ignoreAntiAliasing: boolean;
+  thresholdPercent: number;
+  amplificationPercent: number;
+  diffOpacityPercent: number;
+  degreeThreshold: number;
+  passThresholdPercent: number;
+}
+
+export interface NamedPreset {
+  id: string;
+  name: string;
+  builtIn: boolean;
+  settings: InspectionSettings;
+}
+
 export interface BoundingBoxNormalized {
   minX: number;
   minY: number;
@@ -110,6 +195,9 @@ export interface DiffComputationOptions {
   opacityPercent: number;
   mode: DiffDisplayMode;
   channel?: DiffChannelFilter;
+  metric?: DiffMetric;
+  ignoreAntiAliasing?: boolean;
+  subjectMask?: SubjectMaskBuffer | null;
   sampleRadiusPx: number;
 }
 
@@ -119,6 +207,7 @@ export interface DiffSummaryStats {
   changedPercent: number;
   meanDeltaPercent: number;
   maxDeltaPercent: number;
+  ssim: number;
 }
 
 export interface DiffResult {
@@ -154,10 +243,63 @@ export interface BodyPartRegion {
   primaryAngleDeg: number | null;
 }
 
+export type VisionMode = 'pose' | 'face' | 'hand';
+
+export interface SilhouetteMask {
+  width: number;
+  height: number;
+  data: Uint8Array;
+}
+
+export interface SilhouetteComparisonStats {
+  iouPercent: number;
+  intersectionPixels: number;
+  unionPixels: number;
+  growthPixels: number;
+  shrinkagePixels: number;
+  growthPercent: number;
+  shrinkagePercent: number;
+}
+
+export interface FaceSymmetryMetrics {
+  eyeOpennessLeft: number;
+  eyeOpennessRight: number;
+  eyeSymmetryPercent: number;
+  browHeightDeltaNorm: number;
+  mouthWidthNorm: number;
+  mouthTiltDeg: number;
+  overallSymmetryPercent: number;
+}
+
+export interface FaceDetectionResult {
+  slot: ImageSlotId;
+  faces: PoseLandmarkPoint[][];
+  metrics: FaceSymmetryMetrics | null;
+  detectedAt: number;
+  inferenceMs: number;
+}
+
+export interface DetectedHandInfo {
+  handedness: 'Left' | 'Right' | 'Unknown';
+  score: number;
+  landmarks: PoseLandmarkPoint[];
+  fingerSpreadDeg: number;
+}
+
+export interface HandDetectionResult {
+  slot: ImageSlotId;
+  hands: DetectedHandInfo[];
+  detectedAt: number;
+  inferenceMs: number;
+}
+
 export interface PoseDetectionResult {
   slot: ImageSlotId;
   landmarks: PoseLandmarkPoint[];
   regions: Record<BodyPartId, BodyPartRegion | null>;
+  allPoses?: PoseLandmarkPoint[][];
+  selectedPoseIndex?: number;
+  segmentationMask?: SilhouetteMask | null;
   detectedAt: number;
   inferenceMs: number;
 }

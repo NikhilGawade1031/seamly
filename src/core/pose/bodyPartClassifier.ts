@@ -210,6 +210,72 @@ export const BODY_PART_DEFINITIONS: readonly BodyPartDefinition[] = [
   },
 ];
 
+const MIN_LANDMARK_VISIBILITY = 0.25;
+
+function isValidLandmark(
+  lm: PoseLandmarkPoint | undefined,
+  minVisibility = MIN_LANDMARK_VISIBILITY,
+): lm is PoseLandmarkPoint {
+  return (
+    Boolean(lm) &&
+    Number.isFinite(lm!.x) &&
+    Number.isFinite(lm!.y) &&
+    Number.isFinite(lm!.visibility) &&
+    lm!.visibility >= minVisibility
+  );
+}
+
+function expandAxisToMinSpan(minVal: number, maxVal: number, minSpan: number): [number, number] {
+  const clampedSpan = clamp(Number.isFinite(minSpan) ? minSpan : 0.01, 0.01, 1);
+  let lo = clamp(minVal, 0, 1);
+  let hi = clamp(maxVal, 0, 1);
+  if (hi < lo) {
+    const t = lo;
+    lo = hi;
+    hi = t;
+  }
+
+  if (hi - lo < clampedSpan) {
+    const center = (lo + hi) / 2;
+    lo = center - clampedSpan / 2;
+    hi = center + clampedSpan / 2;
+    if (lo < 0) {
+      hi = Math.min(1, hi - lo);
+      lo = 0;
+    }
+    if (hi > 1) {
+      lo = Math.max(0, lo - (hi - 1));
+      hi = 1;
+    }
+  }
+
+  return [lo, hi];
+}
+
+function finalizeBoundingBox(
+  rawMinX: number,
+  rawMinY: number,
+  rawMaxX: number,
+  rawMaxY: number,
+  minSpanNormalized = 0.01,
+): BoundingBoxNormalized {
+  const [minX, maxX] = expandAxisToMinSpan(rawMinX, rawMaxX, minSpanNormalized);
+  const [minY, maxY] = expandAxisToMinSpan(rawMinY, rawMaxY, minSpanNormalized);
+  const width = maxX - minX;
+  const height = maxY - minY;
+
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    width,
+    height,
+    centerX: (minX + maxX) / 2,
+    centerY: (minY + maxY) / 2,
+  };
+}
+
 /**
  * Computes the interior angle (in degrees, 0..180) at vertex B formed by segments BA and BC.
  */
@@ -218,6 +284,20 @@ export function computeJointAngleDeg(
   b: PoseLandmarkPoint,
   c: PoseLandmarkPoint,
 ): number | null {
+  if (
+    !a ||
+    !b ||
+    !c ||
+    !Number.isFinite(a.x) ||
+    !Number.isFinite(a.y) ||
+    !Number.isFinite(b.x) ||
+    !Number.isFinite(b.y) ||
+    !Number.isFinite(c.x) ||
+    !Number.isFinite(c.y)
+  ) {
+    return null;
+  }
+
   const abX = a.x - b.x;
   const abY = a.y - b.y;
   const cbX = c.x - b.x;
@@ -225,11 +305,17 @@ export function computeJointAngleDeg(
 
   const magAB = Math.hypot(abX, abY);
   const magCB = Math.hypot(cbX, cbY);
-  if (magAB < 1e-5 || magCB < 1e-5) return null;
+  if (!Number.isFinite(magAB) || !Number.isFinite(magCB) || magAB < 1e-5 || magCB < 1e-5) {
+    return null;
+  }
+
+  const denom = magAB * magCB;
+  if (!Number.isFinite(denom) || denom <= 0) return null;
 
   const dot = abX * cbX + abY * cbY;
-  const cosTheta = clamp(dot / (magAB * magCB), -1, 1);
-  return (Math.acos(cosTheta) * 180) / Math.PI;
+  const cosTheta = clamp(dot / denom, -1, 1);
+  const angle = (Math.acos(cosTheta) * 180) / Math.PI;
+  return Number.isFinite(angle) ? angle : null;
 }
 
 function computeTorsoTiltDeg(landmarks: PoseLandmarkPoint[]): number | null {
@@ -237,7 +323,14 @@ function computeTorsoTiltDeg(landmarks: PoseLandmarkPoint[]): number | null {
   const rs = landmarks[12];
   const lh = landmarks[23];
   const rh = landmarks[24];
-  if (!ls || !rs || !lh || !rh) return null;
+  if (
+    !isValidLandmark(ls) ||
+    !isValidLandmark(rs) ||
+    !isValidLandmark(lh) ||
+    !isValidLandmark(rh)
+  ) {
+    return null;
+  }
 
   const midShoulderX = (ls.x + rs.x) / 2;
   const midShoulderY = (ls.y + rs.y) / 2;
@@ -246,19 +339,25 @@ function computeTorsoTiltDeg(landmarks: PoseLandmarkPoint[]): number | null {
 
   const dx = midShoulderX - midHipX;
   const dy = midHipY - midShoulderY;
-  if (Math.hypot(dx, dy) < 1e-5) return null;
-  return Math.abs((Math.atan2(dx, dy) * 180) / Math.PI);
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || Math.hypot(dx, dy) < 1e-5) return null;
+  return (Math.atan2(dx, dy) * 180) / Math.PI;
 }
 
 function computeHorizontalTiltDeg(
   leftPt: PoseLandmarkPoint | undefined,
   rightPt: PoseLandmarkPoint | undefined,
 ): number | null {
-  if (!leftPt || !rightPt) return null;
+  if (!isValidLandmark(leftPt) || !isValidLandmark(rightPt)) return null;
   const dx = rightPt.x - leftPt.x;
   const dy = rightPt.y - leftPt.y;
-  if (Math.hypot(dx, dy) < 1e-5) return null;
-  return Math.abs((Math.atan2(dy, dx) * 180) / Math.PI);
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || Math.hypot(dx, dy) < 1e-5) return null;
+
+  // Normalize undirected line angle to (-90, 90] so facing camera (dx < 0) or away (dx > 0)
+  // both report 0 deg when level instead of jumping by 180 deg.
+  let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+  if (deg > 90) deg -= 180;
+  if (deg <= -90) deg += 180;
+  return deg;
 }
 
 function computeNeckBoundingBox(
@@ -268,30 +367,32 @@ function computeNeckBoundingBox(
   const mr = landmarks[10];
   const ls = landmarks[11];
   const rs = landmarks[12];
-  if (!ls || !rs || ls.visibility < 0.25 || rs.visibility < 0.25) return null;
+  if (!isValidLandmark(ls) || !isValidLandmark(rs)) return null;
 
-  const mouthY = ml && mr ? (ml.y + mr.y) / 2 : Math.min(ls.y, rs.y) - 0.08;
+  const mlValid = isValidLandmark(ml);
+  const mrValid = isValidLandmark(mr);
+  const mouthY =
+    mlValid && mrValid
+      ? (ml.y + mr.y) / 2
+      : mlValid
+        ? ml.y
+        : mrValid
+          ? mr.y
+          : Math.min(ls.y, rs.y) - 0.08;
+
   const shoulderY = (ls.y + rs.y) / 2;
   const centerX = (ls.x + rs.x) / 2;
   const shoulderSpan = Math.abs(rs.x - ls.x);
   const halfW = clamp(Math.max(0.06, shoulderSpan * 0.35), 0.05, 0.2);
 
-  const minY = clamp(Math.min(mouthY, shoulderY), 0, 1);
-  const maxY = clamp(Math.max(mouthY, shoulderY) + 0.02, 0, 1);
-  const minX = clamp(centerX - halfW, 0, 1);
-  const maxX = clamp(centerX + halfW, 0, 1);
-
   return {
-    box: {
-      minX,
-      minY,
-      maxX,
-      maxY,
-      width: Math.max(0.02, maxX - minX),
-      height: Math.max(0.02, maxY - minY),
-      centerX: (minX + maxX) / 2,
-      centerY: (minY + maxY) / 2,
-    },
+    box: finalizeBoundingBox(
+      centerX - halfW,
+      Math.min(mouthY, shoulderY),
+      centerX + halfW,
+      Math.max(mouthY, shoulderY) + 0.02,
+      0.02,
+    ),
     confidence: (ls.visibility + rs.visibility) / 2,
   };
 }
@@ -302,57 +403,39 @@ function computeRegionBoundingBox(
   paddingNormalized = 0.04,
   minSpanNormalized = 0.04,
 ): { box: BoundingBoxNormalized; confidence: number } | null {
-  const visiblePoints = indices
-    .map((idx) => landmarks[idx])
-    .filter((lm): lm is PoseLandmarkPoint => Boolean(lm) && lm.visibility >= 0.25);
-
-  if (visiblePoints.length === 0) return null;
-
-  let minX = 1;
-  let minY = 1;
-  let maxX = 0;
-  let maxY = 0;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
   let sumVis = 0;
+  let count = 0;
 
-  for (const pt of visiblePoints) {
+  for (const idx of indices) {
+    const pt = landmarks[idx];
+    if (!isValidLandmark(pt)) continue;
     minX = Math.min(minX, pt.x);
     minY = Math.min(minY, pt.y);
     maxX = Math.max(maxX, pt.x);
     maxY = Math.max(maxY, pt.y);
     sumVis += pt.visibility;
+    count += 1;
   }
 
-  const effectivePad = indices.length === 1 ? Math.min(paddingNormalized, 0.02) : paddingNormalized;
-  let paddedMinX = clamp(minX - effectivePad, 0, 1);
-  let paddedMinY = clamp(minY - effectivePad, 0, 1);
-  let paddedMaxX = clamp(maxX + effectivePad, 0, 1);
-  let paddedMaxY = clamp(maxY + effectivePad, 0, 1);
+  if (count === 0) return null;
 
-  const curW = paddedMaxX - paddedMinX;
-  const curH = paddedMaxY - paddedMinY;
-  if (curW < minSpanNormalized) {
-    const cx = (paddedMinX + paddedMaxX) / 2;
-    paddedMinX = clamp(cx - minSpanNormalized / 2, 0, 1);
-    paddedMaxX = clamp(cx + minSpanNormalized / 2, 0, 1);
-  }
-  if (curH < minSpanNormalized) {
-    const cy = (paddedMinY + paddedMaxY) / 2;
-    paddedMinY = clamp(cy - minSpanNormalized / 2, 0, 1);
-    paddedMaxY = clamp(cy + minSpanNormalized / 2, 0, 1);
-  }
+  const safePadding = Number.isFinite(paddingNormalized) ? Math.max(0, paddingNormalized) : 0.04;
+  const effectivePad = indices.length === 1 ? Math.min(safePadding, 0.02) : safePadding;
+  const safeMinSpan = Number.isFinite(minSpanNormalized) ? minSpanNormalized : 0.04;
 
   return {
-    box: {
-      minX: paddedMinX,
-      minY: paddedMinY,
-      maxX: paddedMaxX,
-      maxY: paddedMaxY,
-      width: Math.max(0.01, paddedMaxX - paddedMinX),
-      height: Math.max(0.01, paddedMaxY - paddedMinY),
-      centerX: (paddedMinX + paddedMaxX) / 2,
-      centerY: (paddedMinY + paddedMaxY) / 2,
-    },
-    confidence: sumVis / visiblePoints.length,
+    box: finalizeBoundingBox(
+      minX - effectivePad,
+      minY - effectivePad,
+      maxX + effectivePad,
+      maxY + effectivePad,
+      safeMinSpan,
+    ),
+    confidence: sumVis / count,
   };
 }
 
@@ -366,6 +449,9 @@ export function classifyPoseLandmarks(
   inferenceMs: number,
   paddingNormalized = 0.04,
 ): PoseDetectionResult {
+  const safeLandmarks = Array.isArray(landmarks) ? landmarks : [];
+  const safeInferenceMs = Number.isFinite(inferenceMs) ? Math.max(0, inferenceMs) : 0;
+
   const regions: Record<BodyPartId, BodyPartRegion | null> = {
     full_body: null,
     head: null,
@@ -397,9 +483,9 @@ export function classifyPoseLandmarks(
   for (const def of BODY_PART_DEFINITIONS) {
     const computed =
       def.id === 'neck'
-        ? computeNeckBoundingBox(landmarks)
+        ? computeNeckBoundingBox(safeLandmarks)
         : computeRegionBoundingBox(
-            landmarks,
+            safeLandmarks,
             def.landmarks,
             paddingNormalized,
             def.minSpanNormalized ?? 0.04,
@@ -409,20 +495,20 @@ export function classifyPoseLandmarks(
     let primaryAngleDeg: number | null = null;
     if (def.angleTriplet) {
       const [iA, iB, iC] = def.angleTriplet;
-      const a = landmarks[iA];
-      const b = landmarks[iB];
-      const c = landmarks[iC];
-      if (a && b && c && a.visibility >= 0.25 && b.visibility >= 0.25 && c.visibility >= 0.25) {
+      const a = safeLandmarks[iA];
+      const b = safeLandmarks[iB];
+      const c = safeLandmarks[iC];
+      if (isValidLandmark(a) && isValidLandmark(b) && isValidLandmark(c)) {
         primaryAngleDeg = computeJointAngleDeg(a, b, c);
       }
     } else if (def.id === 'torso') {
-      primaryAngleDeg = computeTorsoTiltDeg(landmarks);
+      primaryAngleDeg = computeTorsoTiltDeg(safeLandmarks);
     } else if (def.id === 'head') {
-      primaryAngleDeg = computeHorizontalTiltDeg(landmarks[7], landmarks[8]);
+      primaryAngleDeg = computeHorizontalTiltDeg(safeLandmarks[7], safeLandmarks[8]);
     } else if (def.id === 'shoulders') {
-      primaryAngleDeg = computeHorizontalTiltDeg(landmarks[11], landmarks[12]);
+      primaryAngleDeg = computeHorizontalTiltDeg(safeLandmarks[11], safeLandmarks[12]);
     } else if (def.id === 'hips') {
-      primaryAngleDeg = computeHorizontalTiltDeg(landmarks[23], landmarks[24]);
+      primaryAngleDeg = computeHorizontalTiltDeg(safeLandmarks[23], safeLandmarks[24]);
     }
 
     regions[def.id] = {
@@ -438,11 +524,29 @@ export function classifyPoseLandmarks(
 
   return {
     slot,
-    landmarks,
+    landmarks: safeLandmarks,
     regions,
     detectedAt: Date.now(),
-    inferenceMs,
+    inferenceMs: safeInferenceMs,
   };
+}
+
+function computeWrappedAngleDelta(
+  partId: BodyPartId,
+  leftAngle: number,
+  rightAngle: number,
+  isJointInteriorAngle: boolean,
+): number {
+  if (isJointInteriorAngle) {
+    return Math.abs(leftAngle - rightAngle);
+  }
+  if (partId === 'torso') {
+    const raw = Math.abs(leftAngle - rightAngle) % 360;
+    return raw > 180 ? 360 - raw : raw;
+  }
+  // Undirected line tilt (head, shoulders, hips) is periodic mod 180 deg.
+  const raw = Math.abs(leftAngle - rightAngle) % 180;
+  return raw > 90 ? 180 - raw : raw;
 }
 
 /**
@@ -458,26 +562,36 @@ export function compareBodyParts(
 ): BodyPartComparison[] {
   const refWidth = Math.max(leftBuffer?.width ?? 0, rightBuffer?.width ?? 0);
   const refHeight = Math.max(leftBuffer?.height ?? 0, rightBuffer?.height ?? 0);
+  const safeThreshold = Number.isFinite(thresholdPercent) ? thresholdPercent : 0;
 
   return BODY_PART_DEFINITIONS.map((def) => {
     const leftRegion = poseLeft?.regions[def.id] ?? null;
     const rightRegion = poseRight?.regions[def.id] ?? null;
 
     let angleDeltaDeg: number | null = null;
+    const leftAngle = leftRegion?.primaryAngleDeg;
+    const rightAngle = rightRegion?.primaryAngleDeg;
     if (
-      leftRegion?.primaryAngleDeg !== null &&
-      leftRegion?.primaryAngleDeg !== undefined &&
-      rightRegion?.primaryAngleDeg !== null &&
-      rightRegion?.primaryAngleDeg !== undefined
+      typeof leftAngle === 'number' &&
+      Number.isFinite(leftAngle) &&
+      typeof rightAngle === 'number' &&
+      Number.isFinite(rightAngle)
     ) {
-      angleDeltaDeg = Math.abs(leftRegion.primaryAngleDeg - rightRegion.primaryAngleDeg);
+      angleDeltaDeg = computeWrappedAngleDelta(
+        def.id,
+        leftAngle,
+        rightAngle,
+        Boolean(def.angleTriplet),
+      );
     }
 
     let centroidShiftPx: number | null = null;
     if (leftRegion && rightRegion && refWidth > 0 && refHeight > 0) {
       const dx = (leftRegion.boundingBox.centerX - rightRegion.boundingBox.centerX) * refWidth;
       const dy = (leftRegion.boundingBox.centerY - rightRegion.boundingBox.centerY) * refHeight;
-      centroidShiftPx = Math.hypot(dx, dy);
+      if (Number.isFinite(dx) && Number.isFinite(dy)) {
+        centroidShiftPx = Math.hypot(dx, dy);
+      }
     }
 
     let regionDiffPercent: number | null = null;
@@ -487,7 +601,7 @@ export function compareBodyParts(
         leftBuffer,
         rightBuffer,
         activeBounds,
-        thresholdPercent,
+        safeThreshold,
       );
     }
 

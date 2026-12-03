@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  clamp,
   clampSplitRatio,
   clampTransformToModeBounds,
   computeActualSizeTransform,
   computeFitTransform,
+  DEFAULT_SPLIT_RATIO,
   frameNormalizedBounds,
   imageToScreen,
   MAX_ZOOM,
@@ -11,6 +13,7 @@ import {
   panByDelta,
   pointerXToSplitRatio,
   screenToImage,
+  syncTransformAcrossBounds,
   zoomAtPoint,
 } from './viewportMath';
 
@@ -134,5 +137,103 @@ describe('viewportMath', () => {
     );
     expect(stackedClamped.panX).toBe(0);
     expect(stackedClamped.panY).toBe(-400);
+  });
+
+  it('guards against NaN, Infinity, zero, and inverted bounds safely', () => {
+    expect(clamp(NaN, 2, 10)).toBe(2);
+    expect(clamp(50, 10, 2)).toBe(10);
+    expect(clamp(-5, 10, 2)).toBe(2);
+
+    expect(pointerXToSplitRatio(NaN, 500)).toBe(DEFAULT_SPLIT_RATIO);
+    expect(pointerXToSplitRatio(100, -10)).toBe(DEFAULT_SPLIT_RATIO);
+
+    expect(computeFitTransform(NaN, 500, { width: 800, height: 600 })).toEqual({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+    });
+    expect(computeActualSizeTransform(NaN, 200, { width: 800, height: 600 })).toEqual({
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+    });
+
+    const base = { zoom: 2, panX: 10, panY: 20 };
+    expect(zoomAtPoint(base, NaN, 100, 100)).toBe(base);
+    expect(zoomAtPoint(base, 3, NaN, 100)).toBe(base);
+    expect(zoomAtPoint(base, 2, 100, 100, NaN)).toBe(base);
+    expect(zoomAtPoint({ zoom: 0, panX: 0, panY: 0 }, 2, 100, 100)).toEqual({
+      zoom: MIN_ZOOM,
+      panX: 0,
+      panY: 0,
+    });
+
+    expect(panByDelta(base, 0, 0)).toBe(base);
+    expect(panByDelta(base, NaN, 10)).toBe(base);
+
+    expect(screenToImage(100, 50, { zoom: 0, panX: 0, panY: 0 })).toEqual({ x: 100, y: 50 });
+
+    const sanitized = clampTransformToModeBounds(
+      { zoom: NaN, panX: NaN, panY: NaN },
+      1000,
+      800,
+      { width: 1000, height: 800 },
+      'split',
+      false,
+      NaN,
+    );
+    expect(Number.isFinite(sanitized.zoom)).toBe(true);
+    expect(Number.isFinite(sanitized.panX)).toBe(true);
+    expect(Number.isFinite(sanitized.panY)).toBe(true);
+
+    expect(
+      frameNormalizedBounds(
+        {
+          minX: 0,
+          minY: 0,
+          maxX: 0,
+          maxY: 0,
+          width: NaN,
+          height: 0.2,
+          centerX: 0.5,
+          centerY: 0.5,
+        },
+        1000,
+        1000,
+        { width: 800, height: 800 },
+      ),
+    ).toEqual({ zoom: 1, panX: 0, panY: 0 });
+  });
+
+  it('syncs pan and clamps smaller target bounds without exposing black gaps in Side mode', () => {
+    const leftBounds = { width: 2000, height: 3000 };
+    const rightBounds = { width: 1000, height: 1500 };
+    const viewport = { width: 1000, height: 800 };
+
+    const leftTransform = clampTransformToModeBounds(
+      { zoom: 1, panX: -1200, panY: -1000 },
+      leftBounds.width,
+      leftBounds.height,
+      viewport,
+      'side-by-side',
+      false,
+      0.25,
+    );
+
+    const syncedRight = syncTransformAcrossBounds(
+      leftTransform,
+      leftBounds,
+      rightBounds,
+      viewport,
+      'side-by-side',
+      false,
+      0.5,
+    );
+
+    // Right image (width 1000 * zoom 1 = 1000) must cover [500..1000] right pane:
+    // rendered panX = syncedRight.panX + 250; right edge = syncedRight.panX + 250 + 1000 >= 1000 => panX >= -250
+    expect(syncedRight.panX).toBeGreaterThanOrEqual(-250);
+    expect(syncedRight.panX).toBeLessThanOrEqual(250);
+    expect(syncedRight.zoom).toBeGreaterThanOrEqual(0.5);
   });
 });

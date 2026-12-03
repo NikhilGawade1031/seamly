@@ -14,7 +14,7 @@ const isDev = typeof import.meta !== 'undefined' && Boolean(import.meta.env?.DEV
  */
 export function createLogger(scope: string): Logger {
   const format = (level: LogLevel, message: string, context?: Record<string, unknown>) => {
-    const payload = context ? { scope, ...context } : { scope };
+    const payload = context ? { ...context, scope } : { scope };
     if (level === 'error') {
       console.error(`[Seamly:${scope}] ${message}`, payload);
     } else if (level === 'warn') {

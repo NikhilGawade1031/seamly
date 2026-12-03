@@ -103,4 +103,94 @@ describe('bodyPartClassifier', () => {
     expect(rightArm?.centroidShiftPx).toBeGreaterThan(0);
     expect(rightArm?.regionDiffPercent).toBe(0);
   });
+
+  it('returns null for degenerate, NaN, or non-finite joint angle inputs', () => {
+    expect(
+      computeJointAngleDeg(
+        { x: 0.5, y: 0.5, z: 0, visibility: 1 },
+        { x: 0.5, y: 0.5, z: 0, visibility: 1 },
+        { x: 0.8, y: 0.5, z: 0, visibility: 1 },
+      ),
+    ).toBeNull();
+    expect(
+      computeJointAngleDeg(
+        { x: Number.NaN, y: 0, z: 0, visibility: 1 },
+        { x: 0, y: 1, z: 0, visibility: 1 },
+        { x: 1, y: 1, z: 0, visibility: 1 },
+      ),
+    ).toBeNull();
+    expect(
+      computeJointAngleDeg(
+        { x: Number.POSITIVE_INFINITY, y: 0, z: 0, visibility: 1 },
+        { x: 0, y: 1, z: 0, visibility: 1 },
+        { x: 1, y: 1, z: 0, visibility: 1 },
+      ),
+    ).toBeNull();
+  });
+
+  it('filters low-visibility or NaN landmarks and clamps out-of-frame boxes cleanly', () => {
+    const pts = makeLandmarks();
+    // Hide hips and nose, corrupt left ear with NaN, push right hand outside [0, 1]
+    pts[0] = { x: 0.5, y: 0.15, z: 0, visibility: 0.1 };
+    pts[7] = { x: Number.NaN, y: 0.15, z: 0, visibility: 0.95 };
+    pts[23] = { x: 0.4, y: 0.55, z: 0, visibility: 0.1 };
+    pts[24] = { x: 0.6, y: 0.55, z: 0, visibility: 0.95 };
+    pts[16] = { x: 1.2, y: 0.99, z: 0, visibility: 0.95 };
+    pts[18] = { x: 1.25, y: 1.1, z: 0, visibility: 0.95 };
+    pts[20] = { x: 1.3, y: 1.05, z: 0, visibility: 0.95 };
+    pts[22] = { x: 1.2, y: 1.02, z: 0, visibility: 0.95 };
+
+    const result = classifyPoseLandmarks('left', pts, Number.NaN);
+    expect(result.inferenceMs).toBe(0);
+    expect(result.regions.nose).toBeNull();
+    expect(result.regions.left_ear).toBeNull();
+    // Torso & hips tilt require all defining landmarks to be visible
+    expect(result.regions.torso?.primaryAngleDeg).toBeNull();
+    expect(result.regions.hips?.primaryAngleDeg).toBeNull();
+
+    const handBox = result.regions.right_hand?.boundingBox;
+    expect(handBox).toBeDefined();
+    expect(handBox!.minX).toBeGreaterThanOrEqual(0);
+    expect(handBox!.maxX).toBeLessThanOrEqual(1);
+    expect(handBox!.width).toBeCloseTo(handBox!.maxX - handBox!.minX, 6);
+    expect(handBox!.height).toBeCloseTo(handBox!.maxY - handBox!.minY, 6);
+
+    const emptyResult = classifyPoseLandmarks('right', [], -5);
+    expect(emptyResult.inferenceMs).toBe(0);
+    expect(emptyResult.regions.full_body).toBeNull();
+  });
+
+  it('handles facing-camera orientation and angle wrapping in shoulder/torso deltas', () => {
+    const leftPts = makeLandmarks();
+    const rightPts = makeLandmarks();
+
+    // Person facing camera (anatomical left on viewer right: x=0.6, right on x=0.4)
+    // Left pose shoulders level; right pose shoulders tilted ~11.3 deg
+    leftPts[11] = { x: 0.6, y: 0.3, z: 0, visibility: 0.95 };
+    leftPts[12] = { x: 0.4, y: 0.3, z: 0, visibility: 0.95 };
+    rightPts[11] = { x: 0.6, y: 0.28, z: 0, visibility: 0.95 };
+    rightPts[12] = { x: 0.4, y: 0.32, z: 0, visibility: 0.95 };
+
+    // Torso leaning -10 deg vs +10 deg should yield ~20 deg delta
+    leftPts[23] = { x: 0.55, y: 0.55, z: 0, visibility: 0.95 };
+    leftPts[24] = { x: 0.45, y: 0.55, z: 0, visibility: 0.95 };
+    leftPts[11] = { x: 0.58, y: 0.3, z: 0, visibility: 0.95 };
+    leftPts[12] = { x: 0.42, y: 0.3, z: 0, visibility: 0.95 };
+
+    rightPts[23] = { x: 0.55, y: 0.55, z: 0, visibility: 0.95 };
+    rightPts[24] = { x: 0.45, y: 0.55, z: 0, visibility: 0.95 };
+    rightPts[11] = { x: 0.52, y: 0.28, z: 0, visibility: 0.95 };
+    rightPts[12] = { x: 0.36, y: 0.32, z: 0, visibility: 0.95 };
+
+    const poseL = classifyPoseLandmarks('left', leftPts, 10);
+    const poseR = classifyPoseLandmarks('right', rightPts, 10);
+    expect(poseL.regions.shoulders?.primaryAngleDeg).toBeCloseTo(0, 3);
+
+    const comparisons = compareBodyParts(poseL, poseR, null, null, 5);
+    const shoulders = comparisons.find((c) => c.id === 'shoulders');
+    const torso = comparisons.find((c) => c.id === 'torso');
+
+    expect(shoulders?.angleDeltaDeg).toBeCloseTo(Math.atan2(0.04, 0.16) * (180 / Math.PI), 2);
+    expect(torso?.angleDeltaDeg).toBeGreaterThan(10);
+  });
 });

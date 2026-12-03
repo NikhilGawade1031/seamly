@@ -1,19 +1,24 @@
+import { memo } from 'react';
 import {
   Columns2,
+  Compass,
   Eye,
   HelpCircle,
   Link2,
+  MapPin,
   Maximize2,
   PanelRightClose,
   PanelRightOpen,
   Pause,
   Play,
   Rows2,
+  Ruler,
   ScanSearch,
   Unlink2,
   User,
 } from 'lucide-react';
 import type {
+  CanvasToolMode,
   ComparisonMode,
   DiffSummaryStats,
   SplitOrientation,
@@ -27,6 +32,7 @@ export interface ViewportToolbarProps {
   rightZoom?: number;
   splitOrientation: SplitOrientation;
   isLoupeEnabled: boolean;
+  toolMode: CanvasToolMode;
   showPoseOverlay: boolean;
   hasPoseData: boolean;
   isSidebarOpen: boolean;
@@ -44,6 +50,7 @@ export interface ViewportToolbarProps {
   onToggleSplitOrientation: () => void;
   onCenterSplit: () => void;
   onToggleLoupe: () => void;
+  onToolModeChange: (tool: CanvasToolMode) => void;
   onTogglePoseOverlay: () => void;
   onToggleSidebar: () => void;
   onToggleFadePlay: () => void;
@@ -63,17 +70,20 @@ const MODES: ReadonlyArray<{ id: ComparisonMode; label: string; shortcut: string
   { id: 'invert', label: 'Invert', shortcut: '6' },
 ];
 
+const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+
 /**
  * Floating bottom studio control dock providing always-accessible mode switching,
  * contextual Fade/Flicker/Slide controls, Loupe/Pose toggles, and Sidebar toggle.
  */
-export function ViewportToolbar({
+export const ViewportToolbar = memo(function ViewportToolbar({
   mode,
   syncZoom,
   zoom,
   rightZoom,
   splitOrientation,
   isLoupeEnabled,
+  toolMode,
   showPoseOverlay,
   hasPoseData,
   isSidebarOpen,
@@ -91,6 +101,7 @@ export function ViewportToolbar({
   onToggleSplitOrientation,
   onCenterSplit,
   onToggleLoupe,
+  onToolModeChange,
   onTogglePoseOverlay,
   onToggleSidebar,
   onToggleFadePlay,
@@ -100,21 +111,32 @@ export function ViewportToolbar({
   onPeekBeforeChange,
   onOpenShortcuts,
 }: ViewportToolbarProps) {
+  const fadePercent = Math.round(fadeAlpha * 100);
+  const zoomPercent = Math.round(zoom * 100);
+  const showDualZoom = !syncZoom && rightZoom !== undefined && Math.abs(rightZoom - zoom) > 0.01;
+  const zoomText = showDualZoom
+    ? `${zoomPercent}% / ${Math.round(rightZoom * 100)}%`
+    : `${zoomPercent}%`;
+
   return (
     <div
+      data-loupe-ignore="true"
       onPointerDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       className="pointer-events-none absolute inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 flex flex-col items-center gap-2 pb-4 sm:pb-1"
     >
       {/* Contextual mini-bar for active mode */}
       {mode === 'fade' && (
-        <div className="pointer-events-auto flex items-center gap-2.5 rounded-xl bg-panel/95 px-3 py-1.5 text-xs shadow-md">
+        <div className="pointer-events-auto flex max-w-full items-center gap-2.5 rounded-xl bg-panel/95 px-3 py-1.5 text-xs shadow-md ring-1 ring-surface-active">
           <button
             type="button"
             onClick={onToggleFadePlay}
             aria-label={isFadePlaying ? 'Pause fade oscillation' : 'Play fade oscillation'}
             title={isFadePlaying ? 'Pause (Space)' : 'Play (Space)'}
-            className="flex size-6 items-center justify-center rounded-md bg-control-badge text-text-primary transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-none"
+            className={cn(
+              'flex size-6 shrink-0 items-center justify-center rounded-md bg-control-badge text-text-primary transition-colors duration-150 hover:bg-surface-hover',
+              FOCUS_RING,
+            )}
           >
             {isFadePlaying ? (
               <Pause className="size-3" aria-hidden="true" />
@@ -127,26 +149,33 @@ export function ViewportToolbar({
             type="range"
             min={0}
             max={100}
-            value={Math.round(fadeAlpha * 100)}
+            value={fadePercent}
             aria-label="Manual fade blend percentage"
+            aria-valuetext={`${fadePercent}% After`}
             onChange={(e) => onFadeAlphaChange(Number(e.target.value) / 100)}
-            className="h-1.5 w-28 cursor-pointer accent-accent sm:w-36"
+            className={cn(
+              'h-1.5 w-24 cursor-pointer rounded-full accent-accent sm:w-36',
+              FOCUS_RING,
+            )}
           />
           <span className="text-[11px] font-medium text-text-muted">B</span>
           <span className="w-9 text-right font-mono text-[11px] tabular-nums text-text-primary">
-            {Math.round(fadeAlpha * 100)}%
+            {fadePercent}%
           </span>
         </div>
       )}
 
       {mode === 'flicker' && (
-        <div className="pointer-events-auto flex items-center gap-2 rounded-xl bg-panel/95 px-3 py-1.5 text-xs shadow-md">
+        <div className="pointer-events-auto flex max-w-full items-center gap-2 rounded-xl bg-panel/95 px-3 py-1.5 text-xs shadow-md ring-1 ring-surface-active">
           <button
             type="button"
             onClick={onToggleFlickerPlay}
             aria-label={isFlickerPlaying ? 'Pause flicker' : 'Play flicker'}
             title={isFlickerPlaying ? 'Pause (Space)' : 'Play (Space)'}
-            className="flex size-6 items-center justify-center rounded-md bg-control-badge text-text-primary transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-none"
+            className={cn(
+              'flex size-6 items-center justify-center rounded-md bg-control-badge text-text-primary transition-colors duration-150 hover:bg-surface-hover',
+              FOCUS_RING,
+            )}
           >
             {isFlickerPlaying ? (
               <Pause className="size-3" aria-hidden="true" />
@@ -157,7 +186,15 @@ export function ViewportToolbar({
           <button
             type="button"
             onClick={onStepFlicker}
-            className="flex items-center gap-1.5 rounded-md bg-control-badge px-2 py-0.5 text-[11px] font-medium transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-none"
+            aria-label={
+              flickerShowRight
+                ? 'Showing After (B); click to switch to Before (A)'
+                : 'Showing Before (A); click to switch to After (B)'
+            }
+            className={cn(
+              'flex items-center gap-1.5 rounded-md bg-control-badge px-2 py-0.5 text-[11px] font-medium transition-colors duration-150 hover:bg-surface-hover',
+              FOCUS_RING,
+            )}
             title="Click to toggle A / B frame"
           >
             <span
@@ -175,7 +212,7 @@ export function ViewportToolbar({
       )}
 
       {mode === 'split' && (
-        <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl bg-panel/95 px-2 py-1 text-xs shadow-md">
+        <div className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-xl bg-panel/95 px-2 py-1 text-xs shadow-md ring-1 ring-surface-active">
           <button
             type="button"
             onClick={onToggleSplitOrientation}
@@ -185,7 +222,10 @@ export function ViewportToolbar({
                 : 'Switch to vertical split'
             }
             title="Toggle split orientation (H)"
-            className="flex items-center gap-1.5 rounded-md bg-control-badge px-2 py-1 text-[11px] font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none"
+            className={cn(
+              'flex items-center gap-1.5 rounded-md bg-control-badge px-2 py-1 text-[11px] font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary',
+              FOCUS_RING,
+            )}
           >
             {splitOrientation === 'vertical' ? (
               <Columns2 className="size-3" aria-hidden="true" />
@@ -197,42 +237,63 @@ export function ViewportToolbar({
           <button
             type="button"
             onClick={onCenterSplit}
+            aria-label="Center split divider to 50%"
             title="Center divider to 50% (C)"
-            className="rounded-md bg-control-badge px-2 py-1 text-[11px] font-medium tabular-nums text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none"
+            className={cn(
+              'rounded-md bg-control-badge px-2 py-1 text-[11px] font-medium tabular-nums text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary',
+              FOCUS_RING,
+            )}
           >
             50%
           </button>
         </div>
       )}
 
-      {(mode === 'diff' || mode === 'invert') && diffStats && (
-        <div className="pointer-events-auto flex items-center gap-3 rounded-xl bg-panel/95 px-3 py-1.5 text-[11px] tabular-nums shadow-md">
-          {mode === 'invert' && (
+      {(mode === 'diff' || mode === 'invert') && (
+        <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-xl bg-panel/95 px-3 py-1.5 text-[11px] tabular-nums shadow-md ring-1 ring-surface-active">
+          {!hasBothImages ? (
+            <span className="text-text-muted">Load Before &amp; After to compute diff</span>
+          ) : diffStats ? (
             <>
-              <span className="text-text-muted">Neutral = Match</span>
+              {mode === 'invert' && (
+                <>
+                  <span className="text-text-muted">Neutral = Match</span>
+                  <span className="h-3 w-px bg-surface-active" aria-hidden="true" />
+                </>
+              )}
+              <span className="text-text-secondary">
+                Changed{' '}
+                <strong className="font-semibold text-text-primary">
+                  {diffStats.changedPercent.toFixed(2)}%
+                </strong>
+              </span>
               <span className="h-3 w-px bg-surface-active" aria-hidden="true" />
+              <span className="text-text-secondary">
+                SSIM{' '}
+                <strong className="font-semibold text-text-primary">
+                  {diffStats.ssim.toFixed(3)}
+                </strong>
+              </span>
+              <span className="h-3 w-px bg-surface-active" aria-hidden="true" />
+              <span className="text-text-secondary">
+                Max Δ{' '}
+                <strong className="font-semibold text-text-primary">
+                  {diffStats.maxDeltaPercent.toFixed(1)}%
+                </strong>
+              </span>
             </>
-          )}
-          <span className="text-text-secondary">
-            Changed{' '}
-            <strong className="font-semibold text-text-primary">
-              {diffStats.changedPercent.toFixed(2)}%
-            </strong>
-          </span>
-          <span className="h-3 w-px bg-surface-active" aria-hidden="true" />
-          <span className="text-text-secondary">
-            Max Δ{' '}
-            <strong className="font-semibold text-text-primary">
-              {diffStats.maxDeltaPercent.toFixed(1)}%
-            </strong>
-          </span>
+          ) : null}
         </div>
       )}
 
       {/* Main studio dock */}
-      <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-2xl bg-panel/95 p-1.5 shadow-lg">
+      <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-2xl bg-panel/95 p-1.5 shadow-lg ring-1 ring-surface-active">
         {/* Mode pills */}
-        <div role="group" aria-label="Comparison mode" className="flex items-center gap-0.5 rounded-xl bg-surface p-0.5">
+        <div
+          role="group"
+          aria-label="Comparison mode"
+          className="flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-xl bg-surface p-0.5"
+        >
           {MODES.map((item) => {
             const active = mode === item.id;
             return (
@@ -243,7 +304,8 @@ export function ViewportToolbar({
                 title={`${item.label} mode (${item.shortcut})`}
                 aria-pressed={active}
                 className={cn(
-                  'rounded-lg px-2 py-1 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none sm:px-2.5 sm:text-xs',
+                  'rounded-lg px-2 py-1 text-[11px] font-medium transition-colors duration-150 sm:px-2.5 sm:text-xs',
+                  FOCUS_RING,
                   active
                     ? 'bg-accent text-accent-foreground'
                     : 'text-text-secondary hover:text-text-primary',
@@ -258,7 +320,7 @@ export function ViewportToolbar({
         <span className="hidden h-4 w-px bg-surface-active sm:block" aria-hidden="true" />
 
         {/* Inspection & viewport quick tools */}
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center justify-center gap-1">
           <button
             type="button"
             onClick={onToggleLoupe}
@@ -266,7 +328,8 @@ export function ViewportToolbar({
             aria-pressed={isLoupeEnabled}
             title="Magnifier loupe (M)"
             className={cn(
-              'flex size-7 items-center justify-center rounded-lg transition-colors duration-150 focus-visible:outline-none',
+              'flex size-7 items-center justify-center rounded-lg transition-colors duration-150',
+              FOCUS_RING,
               isLoupeEnabled
                 ? 'bg-accent text-accent-foreground'
                 : 'bg-surface text-text-secondary hover:bg-surface-hover hover:text-text-primary',
@@ -277,12 +340,64 @@ export function ViewportToolbar({
 
           <button
             type="button"
+            onClick={() => onToolModeChange(toolMode === 'ruler' ? 'inspect' : 'ruler')}
+            aria-label="Toggle pixel ruler tool"
+            aria-pressed={toolMode === 'ruler'}
+            title="Ruler measurement (2 clicks)"
+            className={cn(
+              'flex size-7 items-center justify-center rounded-lg transition-colors duration-150',
+              FOCUS_RING,
+              toolMode === 'ruler'
+                ? 'bg-accent text-accent-foreground'
+                : 'bg-surface text-text-secondary hover:bg-surface-hover hover:text-text-primary',
+            )}
+          >
+            <Ruler className="size-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onToolModeChange(toolMode === 'protractor' ? 'inspect' : 'protractor')}
+            aria-label="Toggle angle protractor tool"
+            aria-pressed={toolMode === 'protractor'}
+            title="Angle protractor (3 clicks)"
+            className={cn(
+              'flex size-7 items-center justify-center rounded-lg transition-colors duration-150',
+              FOCUS_RING,
+              toolMode === 'protractor'
+                ? 'bg-accent text-accent-foreground'
+                : 'bg-surface text-text-secondary hover:bg-surface-hover hover:text-text-primary',
+            )}
+          >
+            <Compass className="size-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onToolModeChange(toolMode === 'pin' ? 'inspect' : 'pin')}
+            aria-label="Toggle review pin tool"
+            aria-pressed={toolMode === 'pin'}
+            title="Drop numbered review pin"
+            className={cn(
+              'flex size-7 items-center justify-center rounded-lg transition-colors duration-150',
+              FOCUS_RING,
+              toolMode === 'pin'
+                ? 'bg-accent text-accent-foreground'
+                : 'bg-surface text-text-secondary hover:bg-surface-hover hover:text-text-primary',
+            )}
+          >
+            <MapPin className="size-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
             onClick={onTogglePoseOverlay}
             aria-label="Toggle pose skeleton overlay"
             aria-pressed={showPoseOverlay}
             title={hasPoseData ? 'Pose skeleton overlay (P)' : 'Pose overlay (P)'}
             className={cn(
-              'relative flex size-7 items-center justify-center rounded-lg transition-colors duration-150 focus-visible:outline-none',
+              'relative flex size-7 items-center justify-center rounded-lg transition-colors duration-150',
+              FOCUS_RING,
               showPoseOverlay
                 ? 'bg-accent text-accent-foreground'
                 : 'bg-surface text-text-secondary hover:bg-surface-hover hover:text-text-primary',
@@ -304,7 +419,8 @@ export function ViewportToolbar({
             aria-pressed={syncZoom}
             title={syncZoom ? 'Zoom & pan synced (K)' : 'Zoom & pan independent (K)'}
             className={cn(
-              'flex size-7 items-center justify-center rounded-lg transition-colors duration-150 focus-visible:outline-none',
+              'flex size-7 items-center justify-center rounded-lg transition-colors duration-150',
+              FOCUS_RING,
               syncZoom
                 ? 'bg-surface-active text-text-primary'
                 : 'bg-surface text-text-muted hover:bg-surface-hover hover:text-text-primary',
@@ -324,11 +440,29 @@ export function ViewportToolbar({
               onPointerUp={() => onPeekBeforeChange(false)}
               onPointerLeave={() => onPeekBeforeChange(false)}
               onPointerCancel={() => onPeekBeforeChange(false)}
+              onKeyDown={(e) => {
+                if (e.key === ' ' || e.key === 'Enter') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!e.repeat) onPeekBeforeChange(true);
+                }
+              }}
+              onKeyUp={(e) => {
+                if (e.key === ' ' || e.key === 'Enter') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onPeekBeforeChange(false);
+                }
+              }}
+              onBlur={() => {
+                if (isPeekingBefore) onPeekBeforeChange(false);
+              }}
               aria-label="Hold to peek Before image"
               aria-pressed={isPeekingBefore}
               title="Hold to peek Before image"
               className={cn(
-                'flex size-7 items-center justify-center rounded-lg transition-colors duration-150 focus-visible:outline-none',
+                'flex size-7 items-center justify-center rounded-lg transition-colors duration-150',
+                FOCUS_RING,
                 isPeekingBefore
                   ? 'bg-accent text-accent-foreground'
                   : 'bg-surface text-text-secondary hover:bg-surface-hover hover:text-text-primary',
@@ -341,12 +475,14 @@ export function ViewportToolbar({
           <button
             type="button"
             onClick={onZoomActual}
+            aria-label={`Current zoom ${zoomText}; reset zoom to 100% actual pixels`}
             title="Reset zoom to 100% actual pixels (Z)"
-            className="rounded-lg bg-surface px-2 py-1 font-mono text-[11px] font-medium tabular-nums text-text-primary transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-none"
+            className={cn(
+              'rounded-lg bg-surface px-2 py-1 font-mono text-[11px] font-medium tabular-nums text-text-primary transition-colors duration-150 hover:bg-surface-hover',
+              FOCUS_RING,
+            )}
           >
-            {!syncZoom && rightZoom !== undefined && Math.abs(rightZoom - zoom) > 0.01
-              ? `${Math.round(zoom * 100)}% / ${Math.round(rightZoom * 100)}%`
-              : `${Math.round(zoom * 100)}%`}
+            {zoomText}
           </button>
 
           <button
@@ -354,7 +490,10 @@ export function ViewportToolbar({
             onClick={onZoomFit}
             aria-label="Fit image to viewport"
             title="Fit to viewport (F)"
-            className="flex size-7 items-center justify-center rounded-lg bg-surface text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none"
+            className={cn(
+              'flex size-7 items-center justify-center rounded-lg bg-surface text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary',
+              FOCUS_RING,
+            )}
           >
             <Maximize2 className="size-3.5" aria-hidden="true" />
           </button>
@@ -364,7 +503,10 @@ export function ViewportToolbar({
             onClick={onOpenShortcuts}
             aria-label="Keyboard shortcuts"
             title="Keyboard shortcuts (?)"
-            className="hidden size-7 items-center justify-center rounded-lg bg-surface text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none sm:flex"
+            className={cn(
+              'flex size-7 items-center justify-center rounded-lg bg-surface text-text-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary',
+              FOCUS_RING,
+            )}
           >
             <HelpCircle className="size-3.5" aria-hidden="true" />
           </button>
@@ -376,7 +518,8 @@ export function ViewportToolbar({
             aria-pressed={isSidebarOpen}
             title="Toggle inspector sidebar (Ctrl+B)"
             className={cn(
-              'flex size-7 items-center justify-center rounded-lg transition-colors duration-150 focus-visible:outline-none',
+              'flex size-7 items-center justify-center rounded-lg transition-colors duration-150',
+              FOCUS_RING,
               isSidebarOpen
                 ? 'bg-accent text-accent-foreground'
                 : 'bg-surface text-text-secondary hover:bg-surface-hover hover:text-text-primary',
@@ -392,4 +535,4 @@ export function ViewportToolbar({
       </div>
     </div>
   );
-}
+});
